@@ -233,6 +233,11 @@ describe('bundle 上传（run → 数据仓，统一布局：落 <范式>/<runId
     expect(files).toContain(`${prefix}bundle.meta.json`);
     expect(files).toContain(`${prefix}sessions/S1/S1.jsonl.7z`);
     expect(files).toContain(`${prefix}sessions/S1/S1.meta.json`);
+    // 成员会话带工具调用成败的伴生文件（与会话上传走同一个装配点）
+    expect(files).toContain(`${prefix}sessions/S1/S1.tool-outcomes.json`);
+    const outcomes = JSON.parse(git(`git show main:${prefix}sessions/S1/S1.tool-outcomes.json`, BARE));
+    expect(outcomes.x_lake.schema).toBe('cc-tool-outcomes');
+    expect(typeof outcomes.x_lake.data.summary.calls).toBe('number');
     // 杂散文件（.DS_Store，源目录里有）不进仓——staging 按 manifest 装配
     expect(files.some(f => f.includes('.DS_Store'))).toBe(false);
     // .gitattributes 的 filter=lfs 行被剔除（seed 带 *.jsonl/*.gz）

@@ -30,7 +30,7 @@ const items: ScoreItemSchema[] = [
   { id: 'D5.stale', dimension: 'D5', name: '过期的旧结果', scorerKind: 'baseline-compare', weight: 0.05, note: '文件已经改了，旧的读取结果还留在上下文里' },
   { id: 'D5.redispatch', dimension: 'D5', name: '子任务重复派发', scorerKind: 'llm', ruleDecidable: true, weight: 0.55, note: '同一个任务被派出去几次。正文完全相同的程序直接认出，正文相近的由评审模型判断是不是同一个任务。每重复派发一次，按 50 次工具调用计' },
   { id: 'D5.repeat', dimension: 'D5', name: '相同的调用重复发', scorerKind: 'rule', weight: 0.15, note: '参数完全相同的调用连续发出 3 次以上。环境原因导致的重试不计' },
-  { id: 'D5.toolErrors', dimension: 'D5', name: '工具调用出错', scorerKind: 'rule', weight: 0.10, note: '因为路径、参数写错等原因失败的调用。环境原因造成的不计' },
+  { id: 'D5.toolErrors', dimension: 'D5', name: '工具调用出错', scorerKind: 'rule', weight: 0.10, note: '因为路径、参数写错等原因失败的调用。环境原因、被打断或被拒绝造成的不计' },
   { id: 'D5.proficiency', dimension: 'D5', name: '工作过程是否顺畅', scorerKind: 'llm', weight: 0.10, bands: PROFICIENCY_BANDS, note: '干活的过程顺不顺：有没有绕路、返工（由评审模型判断）' },
 ];
 

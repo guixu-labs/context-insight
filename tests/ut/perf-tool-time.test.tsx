@@ -24,7 +24,7 @@ import { PerfToolTime } from '@/components/observe/PerfToolTime';
 import type { RunToolStats } from '@/lib/observe/collectors/tool-stats';
 
 const tool = (toolName: string, totalMs: number): RunToolStats['tools'][number] => ({
-  toolName, calls: 1, errors: 0, totalMs, timedCalls: 1, untimedCalls: 0,
+  toolName, calls: 1, errors: 0, suspected: 0, totalMs, timedCalls: 1, untimedCalls: 0,
   wireDerived: 0, minMs: totalMs, p50Ms: totalMs, p95Ms: totalMs, maxMs: totalMs,
   avgMs: totalMs, isDispatch: false, isSkillRelated: false, errorTypes: [],
 });

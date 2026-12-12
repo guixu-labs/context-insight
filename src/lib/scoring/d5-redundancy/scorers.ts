@@ -14,7 +14,7 @@ import type { SubItemResult } from '../core/types';
 import { BaselineCompareScorer } from '../core/baseline-compare';
 import { BandJudgeScorer } from '../core/judge';
 import { BASELINE_MEASURES } from '../core/baseline/measures';
-import { consecutiveRuns, isEnvFailure, isFailed } from '../core/loop-detect';
+import { consecutiveRuns, failureBlame, isFailed, isNotAgentFailure } from '../core/loop-detect';
 
 const NO_WIRE = '缺少 wire 逐轮报文（非 proxy 捕获），无法评判';
 
@@ -68,7 +68,7 @@ class RepeatScorer extends Scorer {
     const evidence: SubItemResult['evidence'] = [];
     for (const run of consecutiveRuns(calls)) {
       const failed = run.calls.filter(isFailed);
-      if (failed.length > 0 && failed.every(isEnvFailure)) { exempted += run.length - 1; continue; }
+      if (failed.length > 0 && failed.every(isNotAgentFailure)) { exempted += run.length - 1; continue; }
       repeats += run.length - 1;
       if (evidence.length < 4) evidence.push(ev(run.calls[1].turnIndex, `${run.calls[0].toolName} 相同的调用连续发了 ${run.length} 次`));
     }
@@ -79,7 +79,7 @@ class RepeatScorer extends Scorer {
       value: repeats,
       unit: 'repeats',
       score,
-      formula: `完全相同的调用连续发出 ${repeats} 次，占全部 ${calls.length} 次调用的 ${Math.round(rate * 1000) / 10}% → 得分 ${Math.round(score * 100)} 分${exempted > 0 ? `（环境原因导致的重试 ${exempted} 次不计）` : ''}`,
+      formula: `完全相同的调用连续发出 ${repeats} 次，占全部 ${calls.length} 次调用的 ${Math.round(rate * 1000) / 10}% → 得分 ${Math.round(score * 100)} 分${exempted > 0 ? `（超时、被打断或外部服务出错后的重试 ${exempted} 次不计）` : ''}`,
       evidence,
     });
   }
@@ -87,8 +87,9 @@ class RepeatScorer extends Scorer {
 
 // ── D5.toolErrors 工具调用出错（10%，自 D3 迁入）：可避免错误的白干频率。
 // 分工：错误的代价（多花的 token/耗时）在 D4 比值里罚，这里只罚频率——错一次白干一次。
-// 环境类错误豁免（超时/网络/限流——不是 agent 的错），只罚可避免的：
-// 路径错、参数错、语法错、文件不存在、权限不足。
+// 只罚 agent 换个做法就能避免的失败：路径错、参数错、语法错、文件不存在。
+// 环境原因（超时、外部服务出错）和不是 agent 的问题（被打断、被拒绝、权限不足）
+// 只统计次数。失败的认定和责任归属见 core/loop-detect 的 failureBlame。
 // 与 D5.repeat 去重（首错切分）：原样连发段内的后续重发归 repeat 罚，这里只计段内首错——
 // 同一个错误只罚一次，罚的维度随行为定性：错（糙）vs 不看结果原样重发（不消化）。
 
@@ -106,16 +107,17 @@ class ToolErrorsScorer extends Scorer {
     }
 
     const failed = calls.filter(isFailed);
-    const avoidable = failed.filter(tc => !isEnvFailure(tc) && !excluded.has(tc.id));
-    const env = failed.filter(isEnvFailure).length;
-    const refireExempt = failed.filter(tc => excluded.has(tc.id) && !isEnvFailure(tc)).length;
+    const avoidable = failed.filter(tc => failureBlame(tc) === 'agent' && !excluded.has(tc.id));
+    const env = failed.filter(tc => failureBlame(tc) === 'environment').length;
+    const external = failed.filter(tc => failureBlame(tc) === 'external').length;
+    const refireExempt = failed.filter(tc => excluded.has(tc.id) && failureBlame(tc) === 'agent').length;
     const ratio = avoidable.length / calls.length;
     const score = round2(Math.max(0, 1 - ratio * 10));   // 稀有事件线性放大：2% 错 → 0.8，10% → 0
     return okResult(ctx.def, {
       value: `${avoidable.length}/${calls.length}`,
       unit: 'errors',
       score,
-      formula: `因为路径、参数写错等原因失败的调用 ${avoidable.length} 次，占全部 ${calls.length} 次调用的 ${Math.round(ratio * 1000) / 10}% → 得分 ${Math.round(score * 100)} 分（环境原因造成的失败 ${env} 次、相同调用重复发送 ${refireExempt} 次不计）`,
+      formula: `因为路径、参数写错等原因失败的调用 ${avoidable.length} 次，占全部 ${calls.length} 次调用的 ${Math.round(ratio * 1000) / 10}% → 得分 ${Math.round(score * 100)} 分（环境原因造成的失败 ${env} 次、被打断或被拒绝的 ${external} 次、相同调用重复发送 ${refireExempt} 次不计）`,
       evidence: avoidable.slice(0, 8).map(tc => ev(tc.turnIndex, `调用 ${tc.toolName} 失败：${(tc.errorMessage ?? tc.errorType ?? '原因未知').slice(0, 60)}`)),
     });
   }

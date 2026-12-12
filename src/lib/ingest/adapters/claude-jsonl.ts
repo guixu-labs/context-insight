@@ -19,6 +19,7 @@ import { isDshSessionLogName } from '../dsh-bridge/native';
 import type { SessionFileRef, SessionFileRole, SubagentRef } from './contract';
 import type { SessionListItem, RawInteraction, ToolCallInfo, TokenUsage, SubagentLinkageMaps } from '../../shared/types';
 import { normalizeToolResultPayload } from '../../tool-conventions';
+import { isFailureState } from '../tool-outcome/resolve';
 
 // Shared scan helpers (claude-format concepts, also reused by the proxy
 // extension layer claude-jsonl-full-context.ts).
@@ -143,6 +144,8 @@ export interface ContentBlock {
   input?: Record<string, unknown>;
   tool_use_id?: string;
   content?: string | Record<string, unknown> | unknown[];
+  /** Claude 协议里工具结果自带的成败标志：true 表示工具执行出错 */
+  is_error?: boolean;
 }
 
 interface ClaudeUsage {
@@ -211,20 +214,24 @@ function extractToolCalls(content: ContentBlock[]): ToolCallInfo[] | null {
   if (toolUseBlocks.length === 0) return null;
 
   const toolResultBlocks = content.filter(b => b.type === 'tool_result');
-  const resultMap = new Map<string, string>();
+  const resultMap = new Map<string, { content: unknown; isError: boolean }>();
   for (const r of toolResultBlocks) {
     if (r.tool_use_id && r.content) {
-      resultMap.set(r.tool_use_id, normalizeToolResultPayload(r.content) ?? '');
+      resultMap.set(r.tool_use_id, { content: r.content, isError: r.is_error === true });
     }
   }
 
-  return toolUseBlocks.map(b => ({
-    toolCallId: b.id ?? '',
-    toolName: b.name ?? '',
-    argsJson: b.input ? JSON.stringify(b.input) : null,
-    resultJson: (() => { const v = resultMap.get(b.id ?? '') ?? null; return v == null ? null : (typeof v === 'string' ? v : JSON.stringify(v)); })(),
-    state: 'completed',
-  }));
+  return toolUseBlocks.map(b => {
+    const result = resultMap.get(b.id ?? '') ?? null;
+    return {
+      toolCallId: b.id ?? '',
+      toolName: b.name ?? '',
+      argsJson: b.input ? JSON.stringify(b.input) : null,
+      resultJson: (() => { if (result == null) return null; const v = normalizeToolResultPayload(result.content) ?? ''; return typeof v === 'string' ? v : JSON.stringify(v); })(),
+      // 工具结果自带成败标志（is_error）；没有标志时按完成处理，成败交由结果正文判断
+      state: result?.isError === true ? 'error' : 'completed',
+    };
+  });
 }
 
 function mapUsage(usage: ClaudeUsage | undefined, costUsd?: number): TokenUsage | null {
@@ -374,8 +381,8 @@ export function parseJsonlLines(filePath: string): ClaudeJsonlLine[] {
 // 后续载体回填（时间戳缺失兜底，不引入 last-wins）。若允许覆盖，completedAt
 // 会滑到最后一次重放的请求时刻（现场：42ms 的 Bash 被记成 50653.9s，连带
 // nativeBoundary 的 toolEnd 推算与后续轮 latency 一并被撑爆）。
-function collectAllToolResults(lines: ClaudeJsonlLine[]): Map<string, { content: string; tsMs: number | null }> {
-  const resultMap = new Map<string, { content: string; tsMs: number | null }>();
+function collectAllToolResults(lines: ClaudeJsonlLine[]): Map<string,ToolResultEntry> {
+  const resultMap = new Map<string, ToolResultEntry>();
   for (const line of lines) {
     if (line.type === 'user' && line.message?.content && Array.isArray(line.message.content)) {
       for (const block of line.message.content as ContentBlock[]) {
@@ -385,7 +392,7 @@ function collectAllToolResults(lines: ClaudeJsonlLine[]): Map<string, { content:
           const ts = line.timestamp != null && isValidISO(line.timestamp)
             ? new Date(line.timestamp).getTime()
             : null;
-          resultMap.set(block.tool_use_id, { content: normalizeToolResultPayload(block.content) ?? '', tsMs: ts });
+          resultMap.set(block.tool_use_id, { content: normalizeToolResultPayload(block.content) ?? '', tsMs: ts, isError: block.is_error === true });
         }
       }
     }
@@ -965,13 +972,20 @@ export function groupAssistantLines(lines: ClaudeJsonlLine[]): AssistantGroup[] 
 
 // Merge one assistant group (consecutive assistant lines sharing a response)
 // into a single RawInteraction: joined text, tool_use→tool_calls with results
+export interface ToolResultEntry {
+  content: string;
+  tsMs: number | null;
+  /** 结果行带着 is_error: true */
+  isError: boolean;
+}
+
 // attached (via allToolResults), merged usage (max raw input, final-line cache
 // fields), model, timestamps and latency. Used by the native split path
 // (readSession); proxy captures enter it as normalized native-shape lines.
 // Returns null when the group carries neither text nor tool calls.
 export function buildAssistantInteraction(
   group: AssistantGroup,
-  allToolResults: Map<string, { content: string; tsMs: number | null }>,
+  allToolResults: Map<string, ToolResultEntry>,
   fileMtime: number,
   prevBoundaryMs: number | null = null,
 ): RawInteraction | null {
@@ -1056,17 +1070,20 @@ export function buildAssistantInteraction(
             completedAt = startedAt + dec.durationMs;
           }
         }
+        // 导出时的声明：状态照取。类别和说明只在声明的是来源记录的失败时才采用
+        // （有的失败依据不在输出文本里，例如 codex 命令的退出码）；状态正常的
+        // 调用即使带着类别和说明也不采用，那是导出时从正文推断的结论，导入时
+        // 按正文和现行规则重新判断
+        const declaredState = typeof dec?.state === 'string' && dec.state !== ''
+          ? dec.state
+          : entry?.isError === true ? 'error' : tc.state;
+        const declaredFailure = isFailureState(declaredState) ? dec : undefined;
         allToolCalls.push({
           ...tc,
           resultJson: v == null ? null : (typeof v === 'string' ? v : JSON.stringify(v)),
-          // 声明信封的错误语义透传（导出件往返保真）：cc-db-turn toolCalls
-          // 声明携带洞见侧已解析的 state/errorType/errorMessage，此前被丢弃
-          // 只取时间戳——codex 会话重导入会把 exec_failed/sandbox_rejected
-          // 降解回 unknown。声明优先（与时间戳同原则），缺失时保持原生提取
-          // 的 state、语义交由核心管线兜底分类。
-          state: typeof dec?.state === 'string' && dec.state !== '' ? dec.state : tc.state,
-          errorType: dec?.errorType ?? null,
-          errorMessage: dec?.errorMessage ?? null,
+          state: declaredState,
+          errorType: declaredFailure?.errorType ?? null,
+          errorMessage: declaredFailure?.errorMessage ?? null,
           startedAt,
           completedAt,
         });

@@ -332,8 +332,11 @@ export async function GET(request: NextRequest) {
           const matchedResult = matchedTc?.resultJson
           // 错误判别走 tool-call-errors 单点（此前内联 claude 词表副本，codex
           // 形态恒漏判——派生拒绝/参数畸形的技能调用误标成功）
-          const resultError = matchedResult != null
-            && toolCallErrorKind({ toolName: '', state: matchedTc?.state ?? 'completed', errorType: matchedTc?.errorType, resultJson: matchedResult }) != null
+          const kind = matchedResult != null
+            ? toolCallErrorKind({ toolName: matchedTc?.toolName ?? '', argsJson: matchedTc?.argsJson, state: matchedTc?.state ?? 'completed', errorType: matchedTc?.errorType, errorMessage: matchedTc?.errorMessage, resultJson: matchedResult })
+            : null
+          // 疑似失败没有确认，技能事件不按失败记
+          const resultError = kind != null && kind !== 'suspected'
           return {
             id: se.id,
             skillName: se.skillName,

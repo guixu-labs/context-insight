@@ -6,6 +6,8 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
+import fs from 'node:fs';
+
 // lake 上传治理：唯一强制关口，所有待传文件一律视为不可信输入。
 // redactor 核心自 proxy/src/redactor.ts 移植（该模块零内部依赖，两份实现由
 // tests/lake-governance.test.ts 的 parity 用例锁定字节一致，漂移即失败）。
@@ -221,4 +223,22 @@ export function scanResidue(text: string): string[] {
 export function governText(text: string): GovernanceResult {
   const output = text.split('\n').map(redactLine).join('\n');
   return { output, residue: scanResidue(output) };
+}
+
+// 治理一份 JSON 文件（会话的 meta、工具调用成败的伴生文件、bundle 的清单等）：
+// 解析 → 结构层清洗（JSON 结构保持）→ 复检。有改动才写回。返回清洗后仍检出的
+// 疑似密钥；文件不是合法 JSON 时返回一条说明。调用方见返回值非空必须熔断。
+export function governJsonFile(file: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return ['JSON 解析失败'];
+  }
+  const changed = redactInPlace(parsed);
+  // 复检用紧凑序列化：scanResidue 的结构层检查按行 JSON.parse，多行美化
+  // 形态每行不是合法 JSON 会漏检嵌套敏感键
+  const residue = scanResidue(JSON.stringify(parsed));
+  if (changed) fs.writeFileSync(file, JSON.stringify(parsed, null, 2) + '\n');
+  return residue;
 }

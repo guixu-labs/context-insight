@@ -10,19 +10,42 @@
 // D5.redispatch / D5.repeat 用它罚"不改道"频率——同一检测多处消费，口径永不漂移。
 
 import type { ScoreToolCall } from './assembler/types';
+import { blameOfErrorType, type ToolCallBlame } from '@/lib/ingest/tool-outcome/types';
+import { isUnfinishedState, resolveToolOutcome } from '@/lib/ingest/tool-outcome/resolve';
 
-/** 环境类错误指纹（超时/网络/限流/服务端）：原样重试不算糙，豁免。
- *  D5.toolErrors 可避免错误率共用同一份。 */
+/** 环境类错误指纹（超时/网络/限流/服务端）。只在来源说失败了、但看不出是哪一类失败时，
+ *  按出错文本里的这些词判断是不是环境原因。 */
 export const ENV_ERROR_RE = /(time[ -]?out|timed out|etimedout|econnreset|econnrefused|enotfound|eai_again|network|socket|epipe|econnaborted|rate.?limit|too many requests|429|50[234]|bad gateway|service unavailable|overloaded|internal server error|server error|dns|upstream|interrupted|cancelled|canceled|aborted|segmentation fault|killed)/i;
 
+/** 这次调用是不是确定的失败。疑似失败不算，没有结果的调用不算。 */
 export const isFailed = (tc: ScoreToolCall): boolean =>
-  tc.errorType != null || /^(error|failed)/i.test(tc.state);
+  tc.errorType === 'suspected' ? false
+    : tc.errorType != null ? !isUnfinishedState(tc.state)
+    : resolveToolOutcome(tc)?.status === 'failed';
 
 /** 派发类工具（cannbot 的 task / claude-code 的 Agent）——subagent 重派识别只看这类 */
 const DISPATCH_TOOLS = new Set(['task', 'agent']);
 
-export const isEnvFailure = (tc: ScoreToolCall): boolean =>
-  isFailed(tc) && ENV_ERROR_RE.test(tc.errorMessage ?? '');
+/** 失败的责任归属，见 ToolCallBlame。不是失败的调用返回 null。 */
+export const failureBlame = (tc: ScoreToolCall): ToolCallBlame | null => {
+  if (!isFailed(tc)) return null;
+  if (tc.errorType != null && tc.errorType !== 'unknown' && tc.errorType !== 'suspected') {
+    return blameOfErrorType(tc.errorType);
+  }
+  const outcome = resolveToolOutcome(tc);
+  if (outcome?.status !== 'failed') return blameOfErrorType(tc.errorType);
+  return blameOfErrorType(outcome.errorType)
+    ?? (ENV_ERROR_RE.test(outcome.evidence) ? 'environment' : 'agent');
+};
+
+/** 环境原因造成的失败（超时、外部服务出错）：不是 agent 的问题。 */
+export const isEnvFailure = (tc: ScoreToolCall): boolean => failureBlame(tc) === 'environment';
+
+/** 不是 agent 的问题：环境原因，或被打断、被拒绝、权限不足。 */
+export const isNotAgentFailure = (tc: ScoreToolCall): boolean => {
+  const blame = failureBlame(tc);
+  return blame === 'environment' || blame === 'external';
+};
 
 export interface RepeatRun {
   key: string;            // 工具名 + 参数原文

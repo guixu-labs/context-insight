@@ -19,8 +19,9 @@ import { computeSessionActiveSplit } from '../active-time';
 import { defaultLakeRemote } from './remote';
 import { requirePushCredentials } from './auth';
 import { parseSubmitInfo, extractSubmitter, type SessionSubmitInfo } from './notes';
-import { governText, GovernanceError, MAX_SESSION_BYTES } from './governance';
+import { governText, governJsonFile, GovernanceError, MAX_SESSION_BYTES } from './governance';
 import { exportSessionToClaudeJsonl, xLake } from './export';
+import { writeToolOutcomeFiles } from './tool-outcomes';
 import { readEnvelope, readEnvelopeWithLegacy, envelopeFields } from '../shared/envelope';
 import { readCaptureText, ensure7z, compressCaptureFile, decompressToPlain } from '@/lib/compression';
 import { importSession } from '@/lib/ingest/data-service';
@@ -114,7 +115,9 @@ interface DbTurnPayload {
   maxTokens?: number;
   modelId?: string;
   providerId?: string;
-  toolCalls?: Array<{ toolUseId: string; state?: string; errorType?: string; errorMessage?: string; durationMs?: number; startedAt?: string }>;
+  // 只取来源记下的状态和起止时间。错误类别和说明由标准导入处理（正文优先，
+  // 声明兜底），这里不补：补了会把按正文判断出的类别盖回声明里的旧类别
+  toolCalls?: Array<{ toolUseId: string; state?: string; durationMs?: number; startedAt?: string }>;
 }
 
 // 按声明补列。匹配按文件进行：主文件声明 ↔ 非 subagent assistant 轮，
@@ -184,8 +187,6 @@ async function patchXLakeColumns(mainJsonl: string, sessionRowId: string, prisma
         if (!tc?.toolUseId) continue;
         const tcPatch: Record<string, unknown> = {};
         if (tc.state != null) tcPatch.state = tc.state;
-        if (tc.errorType != null) tcPatch.errorType = tc.errorType;
-        if (tc.errorMessage != null) tcPatch.errorMessage = tc.errorMessage;
         if (tc.durationMs != null) tcPatch.durationMs = tc.durationMs;
         if (tc.startedAt != null) tcPatch.startedAt = new Date(tc.startedAt);
         if (Object.keys(tcPatch).length > 0) {
@@ -303,6 +304,8 @@ export async function stageInsightSession(
       fs.rmSync(scratch, { recursive: true, force: true });
     }
   }
+  // 工具调用成败的伴生文件：两条装配路径到这里正文文件都已就位，统一在这里写
+  await writeToolOutcomeFiles(sessionDir, session.id, prisma);
 }
 
 // 会话上传的 staging 装配（sessions/<sid>/ 布局），返回 staging 根目录。
@@ -318,7 +321,7 @@ async function stageSessionFiles(session: SessionRow, prisma: PrismaLike): Promi
 // 快路径（直传）：全部 .jsonl 是 .7z 且伴生 meta 声明 producer=cpx +
 // governed=true（cpx 压缩时打的信任标记，spec §4.4 —— 字节流已经 cpx 落盘
 // 入口 redactor 全量清洗，与治理正则 parity 锁定同源）。免解压重洗重压，
-// 仅保留白名单 + 大小限检。
+// 仅保留白名单、JSON 文件清洗与大小限检。
 // 慢路径（兜底永在）：明文源 / 无标记 / 非 cpx producer（insight-export、
 // native claude 等）→ 解压 → 明文治理（清洗可审计）→ 7z 压缩出仓。
 function governStagedSession(stagingDir: string, sid: string): void {
@@ -335,6 +338,15 @@ function governStagedSession(stagingDir: string, sid: string): void {
   const unexpected = files.filter(f => !f.endsWith('.jsonl.7z') && !f.endsWith('.jsonl.gz') && !f.endsWith('.jsonl') && !f.endsWith('.json'));
   if (unexpected.length > 0) {
     throw new GovernanceError(`上传熔断：staging 存在白名单外文件（仅允许 .jsonl/.jsonl.7z/.jsonl.gz/.json）：${unexpected.join(', ')}`);
+  }
+  // JSON 文件（会话 meta、工具调用成败的伴生文件）：整体清洗 → 复检。快路径也要做：
+  // cpx 的 governed 标记只说明会话正文清洗过，伴生文件是 insight 这次写出的
+  const jsonResidues: string[] = [];
+  for (const rel of files.filter(f => f.endsWith('.json'))) {
+    for (const hit of governJsonFile(path.join(sessionDir, rel))) jsonResidues.push(`${rel}: ${hit}`);
+  }
+  if (jsonResidues.length > 0) {
+    throw new GovernanceError(`上传熔断：清洗后仍检出疑似密钥残留，已拒绝上传。检出项（值已截断）：\n${jsonResidues.slice(0, 10).join('\n')}`);
   }
   const jsonlFiles = files.filter(f => f.endsWith('.jsonl') || f.endsWith('.jsonl.7z') || f.endsWith('.jsonl.gz'));
   // meta 伴生文件是 <sid>.meta.json（staging 必备）——此前误读 <sid>.jsonl.gz

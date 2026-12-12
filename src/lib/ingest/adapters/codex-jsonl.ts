@@ -13,6 +13,7 @@ import { readCaptureBuffer, readCaptureHead } from '@/lib/compression';
 import type { SessionListItem, RawInteraction, ToolCallInfo, TokenUsage } from '../../shared/types';
 import type { SessionFileRef } from './contract';
 import { classifyCodexUserInjection } from './injections/codex';
+import { codexExecFailureOf } from '../tool-outcome/evidence';
 import { isRolloutFileName, rolloutSessionIdOf } from './codex-naming';
 import {
   codexStreamSessionIdOf,
@@ -21,7 +22,6 @@ import {
   writeStdinCharsOf,
   stripExecOutputHeader,
 } from '../../tool-conventions';
-import { codexExecFailureOf } from '../../tool-call-errors';
 
 // ── codex 原生会话适配器（agent-source-framework 首个新框架客户）──────
 // 数据源：~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl（codex CLI

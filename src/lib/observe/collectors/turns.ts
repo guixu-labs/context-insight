@@ -240,7 +240,7 @@ export async function collectScopeTurns(
             turn: { sessionId: { in: memberRowIds } },
             OR: TOOL_CALL_ERROR_QUERY_OR,
           },
-          select: { turnId: true, toolCallId: true, toolName: true, state: true, errorType: true, errorMessage: true, resultJson: true },
+          select: { turnId: true, toolCallId: true, toolName: true, argsJson: true, state: true, errorType: true, errorMessage: true, resultJson: true },
         });
         const byToolCallId = new Map(errorCalls.map(c => [c.toolCallId, c]));
         const byTurn = new Map<string, typeof errorCalls>();
@@ -257,7 +257,7 @@ export async function collectScopeTurns(
           const patched = t.toolCalls.map(tc => {
             const hit = byToolCallId.get(tc.toolCallId);
             return hit != null
-              ? { toolName: tc.toolName, state: tc.state, errorType: hit.errorType, errorMessage: hit.errorMessage, resultJson: hit.resultJson }
+              ? { toolName: tc.toolName, argsJson: hit.argsJson, state: tc.state, errorType: hit.errorType, errorMessage: hit.errorMessage, resultJson: hit.resultJson }
               : tc;
           });
           const turnDigest = buildTurnErrorDigest(patched, t.skillEvents, t.finishReason);

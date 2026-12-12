@@ -15,6 +15,7 @@ import { BenchReportScorer } from '../core/bench-report/scorer';
 import { commandOf } from '../core/test-parser';
 import { extractFilePath } from '@/lib/file-restore';
 import { isShellToolCall, isWriteFamilyTool } from '@/lib/tool-conventions';
+import { isFailed } from '../core/loop-detect';
 
 import { d3Focus } from './definition';
 
@@ -41,7 +42,7 @@ class NakedWriteScorer extends Scorer {
         if (VERIFY_CMD_RE.test(commandOf(tc.argsJson))) bashVerifySeqs.push(tc.seq);
         continue;
       }
-      if (tc.state === 'error' || (name !== 'read' && !isWriteFamilyTool(name))) continue;
+      if (isFailed(tc) || (name !== 'read' && !isWriteFamilyTool(name))) continue;
       const p = extractFilePath(tc.argsJson);
       if (p == null) continue;
       if (name === 'read') {

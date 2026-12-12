@@ -110,7 +110,7 @@ export interface OverviewTurn {
 }
 
 const EMPTY_DIGEST: TurnErrorDigest = {
-  total: 0, cancelled: 0, failed: 0, skillFail: 0, modelOutputTruncated: 0,
+  total: 0, cancelled: 0, failed: 0, interrupted: 0, skillFail: 0, modelOutputTruncated: 0,
   details: [], messages: [], skillMessages: [],
 }
 
@@ -620,6 +620,7 @@ export function OverviewPanels({ identity, metrics, turns, skills, pending = fal
                       {t.isSubagent && t.subagentName && <Badge variant="orange" className="text-xs">🔗 {withSubagentNum(t.subagentName, t.subagentSessionId)}</Badge>}
                       {digest.cancelled > 0 && <Badge variant="orange" className="text-xs">{digest.cancelled} cancelled</Badge>}
                       {digest.failed > 0 && <Badge variant="red" className="text-xs">{digest.failed} failed</Badge>}
+                      {digest.interrupted > 0 && <Badge variant="orange" className="text-xs">{digest.interrupted} interrupted</Badge>}
                       {digest.skillFail > 0 && <Badge variant="red" className="text-xs">{digest.skillFail} skill_fail</Badge>}
                       {digest.modelOutputTruncated > 0 && <Badge variant="red" className="text-xs">⛔ max_tokens 截断</Badge>}
                       {t.model && <span className="text-muted-foreground ml-auto">{t.model}</span>}

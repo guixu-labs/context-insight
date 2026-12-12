@@ -9,13 +9,15 @@
 import { describe, it, expect } from 'vitest';
 import {
   summarizeToolCallErrors,
+  toolCallErrorKind,
+  toolCallErrorMessage,
+} from '../../src/lib/tool-call-errors.ts';
+import {
   classifyToolCallError,
   extractErrorEvidence,
   codexExecFailureOf,
   terminalErrorReasonOf,
-  toolCallErrorKind,
-  toolCallErrorMessage,
-} from '../../src/lib/tool-call-errors.ts';
+} from '../../src/lib/ingest/tool-outcome/evidence.ts';
 
 describe('classifyToolCallError: 中性分类学（持久层兜底单点）', () => {
   it('成功态无证据 → null（零误报锚点）', () => {

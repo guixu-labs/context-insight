@@ -182,6 +182,7 @@ export async function pageSessionErrorTotal(prisma: PrismaClient, rowIds: string
     select: {
       id: true,
       toolName: true,
+      argsJson: true,
       resultJson: true,
       state: true,
       errorType: true,

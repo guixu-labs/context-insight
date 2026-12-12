@@ -103,7 +103,7 @@ function truncateTo200(text: string | null): string | null {
 
 import { stripThinkingAndReminder } from '../shared/text-strip';
 import { isSkillToolCall, skillEventTypeOf, extractSkillName, extractSkillVersion, isSkillInjectionText } from '../tool-conventions';
-import { classifyToolCallError, extractErrorEvidence } from '../tool-call-errors';
+import { resolveToolOutcome } from './tool-outcome/resolve';
 
 /** 斜杠命令技能调用（claude-code `/skill` 展开形态）：用户轮内嵌
  * <command-name>/<skill> 标签、紧随 skill 注入 system 轮（"Base directory
@@ -340,11 +340,12 @@ export function splitIntoTurns(
         const dispatchEvent = dispatch ? dispatchEventOf(dispatch) : null;
         const bForm = bFormByTool.get(tc.toolCallId) ?? [];
         const isSkillRelated = isSkillToolCall(tc.toolName) || dispatchEvent !== null || bForm.length > 0;
-        // 错误语义 passthrough-first：adapter 在证据尚存处（codex 传输壳剥壳前 /
-        // 声明信封）解析的 errorType/errorMessage 直采；缺失时从 resultJson
-        // 原文提证据、走分类学单点兜底。核心管线零框架词表。
-        const errMsg = tc.errorMessage ?? extractErrorEvidence(tc.resultJson);
-        const errorType = tc.errorType ?? classifyToolCallError(tc.state, errMsg);
+        // 成败与错误类别的判断入口只有一个（resolveToolOutcome）：适配器已经解析出
+        // 类别的直接采用，否则依次看结果里的固定用语、开头的退出码、输出里的报错迹象。
+        // 核心管线不持有任何框架的词表。
+        const outcome = resolveToolOutcome(tc);
+        const errorType = outcome?.errorType ?? null;
+        const errMsg = outcome?.evidence ?? null;
 
         // 工具起止：源携带真实时间戳（ToolCallInfo.startedAt/completedAt，claude-jsonl、
         // opencode v1 part 表与 v2 tool 项 time 字段填充）→ 落真实值 + durationMs；
@@ -374,7 +375,8 @@ export function splitIntoTurns(
 
         toolCalls.push(toolCallRow);
 
-        const success = (tc.state === 'ok' || tc.state === 'completed') && errorType == null;
+        // 疑似失败没有被确认，技能事件不按失败记
+        const success = outcome == null || outcome.status === 'suspected';
         const pushEvent = (skillName: string, eventType: 'load' | 'invoke' | 'use' | 'dispatch', skillVersion: number | null, argsJson: string | null): void => {
           skillEvents.push({
             id: generateId(),

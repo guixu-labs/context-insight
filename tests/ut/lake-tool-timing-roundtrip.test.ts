@@ -12,7 +12,8 @@
 // 文件导入（importSession 标准 pipeline）与 refresh 增量刷新都会把声明值丢弃
 // （工具结果载体行与发起行同戳，行级时间戳推导恒为 0）。修复：声明进标准
 // 通道（claude-jsonl adapter 读进 ToolCallInfo.startedAt/completedAt，与
-// opencode part 表同源），全路径一致。lake 编排层补列保留（errorType 等仍补）。
+// opencode part 表同源），全路径一致。lake 编排层补列保留（声明里的状态与时长仍补；
+// 错误类别不补——导入只按正文和现行规则判断，见 pipeline/lake-tool-outcomes.test.ts）。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

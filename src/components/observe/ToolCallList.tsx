@@ -21,7 +21,7 @@ import { ExpandableText } from "./ExpandableText"
 import { OutputSeam, SkillReadChip } from "./ReadNotice"
 import { BLOCK, BLOCK_ROW, BLOCK_SUB, BLOCK_TRI } from "./detail-blocks"
 import { highlightKeyword, type TurnHighlight } from "@/lib/shared/highlight"
-import { toolCallErrorKind } from "@/lib/tool-call-errors"
+import { toolCallOutcomeView, type ToolCallOutcomeView } from "@/lib/tool-call-errors"
 import { skillReadMarksOfCalls } from "@/lib/skill-content"
 import { splitOutputSeams, toolOutputTruncationOf } from "@/lib/tool-output-truncation"
 
@@ -47,15 +47,23 @@ interface ToolCallListProps {
 
 // 工具行错误判定走 tool-call-errors 单点（cancelled / failed / null）——展示层
 // 不再持框架词表副本（此前内联 claude 词表，codex 派生拒绝/参数畸形形态漏判）
-function toolCallDisplayState(state: string, errorType: string | null, resultJson: string | null): { label: string; variant: "green" | "red" | "gray" | "orange" } {
-  if (state === "error" || state === "failed") return { label: state, variant: "red" }
-  if (state === "ok" || state === "completed") {
-    const kind = toolCallErrorKind({ toolName: "", state, errorType, resultJson })
-    return kind != null
-      ? { label: "error", variant: "red" }
-      : { label: state, variant: "green" }
-  }
-  return { label: state, variant: "orange" }
+type DisplayVariant = "green" | "red" | "gray" | "orange"
+
+const OUTCOME_DISPLAY: Record<ToolCallOutcomeView, { label: string; variant: DisplayVariant; note: string }> = {
+  failed: { label: "error", variant: "red", note: "来源记录的失败" },
+  failed_inferred: { label: "failed", variant: "red", note: "根据结果内容判断的失败" },
+  interrupted: { label: "interrupted", variant: "orange", note: "超时、被中止或被拒绝，没有做完" },
+  suspected: { label: "疑似失败", variant: "orange", note: "输出里有报错的迹象，没有确认" },
+  no_result: { label: "没有结果", variant: "gray", note: "这次调用没有留下结果" },
+  cleared: { label: "已清空", variant: "gray", note: "结果内容已被清除，无法判断" },
+  ok: { label: "completed", variant: "green", note: "" },
+}
+
+function toolCallDisplayState(tc: ToolCallItem): { label: string; variant: DisplayVariant; note: string } {
+  const display = OUTCOME_DISPLAY[toolCallOutcomeView(tc)]
+  return display.variant === "green" && tc.state !== "ok" && tc.state !== "completed"
+    ? { ...display, label: tc.state }
+    : display
 }
 
 const STATUS_TEXT: Record<string, string> = {
@@ -196,7 +204,7 @@ export function ToolCallList({ toolCalls, highlight }: ToolCallListProps) {
     <div ref={rootRef} className="space-y-2">
       {ordered.map(tc => {
         const isExpanded = expandedIds.has(tc.id)
-        const displayState = toolCallDisplayState(tc.state, tc.errorType, tc.resultJson)
+        const displayState = toolCallDisplayState(tc)
         const skillLabel = tc.isSkillRelated ? extractSkillLabel(tc.argsJson) : null
         const truncation = truncationById.get(tc.id) ?? null
         const mark = markById.get(tc.id) ?? null
@@ -207,12 +215,12 @@ export function ToolCallList({ toolCalls, highlight }: ToolCallListProps) {
               {tc.isSkillRelated && <ZapIcon className="size-3.5 shrink-0 text-amber-500" aria-hidden="true" />}
               <span className="font-medium truncate">{skillLabel ?? tc.toolName}</span>
               {skillLabel && <span className="text-xs text-muted-foreground shrink-0">{tc.toolName}</span>}
-              <span className={cn("text-xs shrink-0", STATUS_TEXT[displayState.variant])}>{displayState.label}</span>
+              <span className={cn("text-xs shrink-0", STATUS_TEXT[displayState.variant])} title={displayState.note || undefined}>{displayState.label}</span>
               {mark && <SkillReadChip mark={mark} truncation={truncation} />}
               {tc.durationMs > 0 && (
                 <span className="text-xs text-muted-foreground tabular-nums shrink-0">{formatDuration(tc.durationMs)}</span>
               )}
-              {tc.errorType && (
+              {tc.errorType && displayState.variant !== "orange" && (
                 <span className="text-xs text-red-600 dark:text-red-400 shrink-0 truncate">{tc.errorType}</span>
               )}
               {(tc.argsJson || tc.resultJson) ? (
@@ -234,7 +242,7 @@ export function ToolCallList({ toolCalls, highlight }: ToolCallListProps) {
             {isExpanded && (
               <>
                 {tc.errorMessage && (
-                  <div className={cn(BLOCK_SUB, "text-xs leading-relaxed text-red-600 dark:text-red-400")}>
+                  <div className={cn(BLOCK_SUB, "text-xs leading-relaxed", displayState.variant === "orange" ? "text-orange-600 dark:text-orange-400" : "text-red-600 dark:text-red-400")}>
                     {highlightKeyword(tc.errorMessage, highlight?.terms ?? highlight?.keyword)}
                   </div>
                 )}

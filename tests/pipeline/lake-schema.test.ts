@@ -20,6 +20,7 @@ import os from 'node:os';
 import { execSync } from 'node:child_process';
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { importSession } from '../../src/lib/ingest/data-service.ts';
+import { isFailureState } from '../../src/lib/ingest/tool-outcome/resolve.ts';
 import { seedLakeConfig, switchLakeConfig } from '../helpers/lake-env';
 
 function git(cmd: string, cwd: string): void {
@@ -106,10 +107,11 @@ async function snapTurns(sessionId: string): Promise<TurnSnapshot[]> {
 
 async function snapToolCalls(sessionId: string): Promise<ToolCallSnapshot[]> {
   const rows = await prisma.toolCall.findMany({ where: { turn: { sessionId } } });
+  // 错误类别和出错说明是判断结论，导入时按正文和现行规则重新判断，不参与逐列对账
   return rows.map(tc => ({
     toolCallId: tc.toolCallId, toolName: tc.toolName,
     argsJson: normJson(tc.argsJson), resultJson: normJson(tc.resultJson),
-    state: tc.state, errorType: tc.errorType, errorMessage: tc.errorMessage,
+    state: tc.state, errorType: null, errorMessage: null,
     durationMs: tc.durationMs, startedAt: tc.startedAt ? tc.startedAt.toISOString() : null,
   }));
 }
@@ -260,6 +262,14 @@ describe('lake schema：列清单对账 round-trip（数据全不能少）', () 
 
     const afterToolCalls = await snapToolCalls(s!.id);
     expectMultisetEqual(beforeToolCalls, afterToolCalls, 'ToolCall 直载列');
+
+    // 来源记下的失败状态往返不丢，类别和说明随声明带出（正文里没有可判断的依据时
+    // 采用声明里的）；错误类别是判断结论，不参与上面的逐列对账
+    const reimported = await prisma.toolCall.findMany({ where: { turn: { sessionId: s!.id }, toolCallId: 'tc_schema_bash' } });
+    expect(reimported).toHaveLength(1);
+    expect(isFailureState(reimported[0].state)).toBe(true);
+    expect(reimported[0].errorType).toBe('ExecutionError');
+    expect(reimported[0].errorMessage).toBe('exit 1');
 
     // bridge 重推导：subagent 会话 + 派发关联恢复
     const bridges = await prisma.interactionBridge.findMany({ where: { sessionId: s!.id } });

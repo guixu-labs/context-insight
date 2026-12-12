@@ -1,0 +1,752 @@
+[
+  {
+    "id": "tu_source_not_found",
+    "tool": "Read",
+    "input": {
+      "file_path": "/src/missing.ts"
+    },
+    "result": "File not found: /src/missing.ts",
+    "isError": true,
+    "expect": {
+      "state": "error",
+      "errorType": "not_found",
+      "kind": "failed",
+      "view": "failed"
+    }
+  },
+  {
+    "id": "tu_source_no_text",
+    "tool": "Write",
+    "input": {
+      "file_path": "/tmp/outside/a.py",
+      "content": "x"
+    },
+    "result": "Unable to write /tmp/outside/a.py",
+    "isError": true,
+    "expect": {
+      "state": "error",
+      "errorType": "unknown",
+      "kind": "failed",
+      "view": "failed"
+    }
+  },
+  {
+    "id": "tu_exit_code",
+    "tool": "Bash",
+    "input": {
+      "command": "make build"
+    },
+    "result": "Exit code 2\ncompiling a.c\nmake: *** [Makefile:12: build] Error 2",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "exec_failed",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_exit_zero",
+    "tool": "Bash",
+    "input": {
+      "command": "ls"
+    },
+    "result": "Exit code 0\nsrc\nREADME.md",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "ok"
+    }
+  },
+  {
+    "id": "tu_interrupted",
+    "tool": "Bash",
+    "input": {
+      "command": "pytest -q"
+    },
+    "result": "[Tool execution was interrupted]",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "interrupted",
+      "kind": "interrupted",
+      "view": "interrupted"
+    }
+  },
+  {
+    "id": "tu_metadata_timeout",
+    "tool": "bash",
+    "input": {
+      "command": "python train.py"
+    },
+    "result": "(no output)\n\n<shell_metadata>\nshell tool terminated command after exceeding timeout 120000 ms. If this command is expected to take longer, retry with a larger timeout value in milliseconds.\n</shell_metadata>",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "timeout",
+      "kind": "interrupted",
+      "view": "interrupted"
+    }
+  },
+  {
+    "id": "tu_metadata_abort",
+    "tool": "bash",
+    "input": {
+      "command": "sleep 600"
+    },
+    "result": "(no output)\n\n<shell_metadata>\nUser aborted the command\n</shell_metadata>",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "interrupted",
+      "kind": "interrupted",
+      "view": "interrupted"
+    }
+  },
+  {
+    "id": "tu_claude_timeout",
+    "tool": "Bash",
+    "input": {
+      "command": "npm run build"
+    },
+    "result": "Exit code 143\nCommand timed out after 2m 0s",
+    "isError": true,
+    "expect": {
+      "state": "error",
+      "errorType": "timeout",
+      "kind": "interrupted",
+      "view": "interrupted"
+    }
+  },
+  {
+    "id": "tu_permission_guard",
+    "tool": "Write",
+    "input": {
+      "file_path": "/repo/src/a.py",
+      "content": "x"
+    },
+    "result": "[permission-guard] 当前角色无权写入 /repo/src/a.py，请派给对应的子代理",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "permission",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_user_rejected",
+    "tool": "Bash",
+    "input": {
+      "command": "rm -rf build"
+    },
+    "result": "The user rejected permission to run this command.",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "user_declined",
+      "kind": "interrupted",
+      "view": "interrupted"
+    }
+  },
+  {
+    "id": "tu_invalid_args",
+    "tool": "invalid",
+    "input": {},
+    "result": "The arguments provided to the tool are invalid: Invalid input: expected string, received number",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "bad_args",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_invalid_name_success",
+    "tool": "invalid",
+    "input": {},
+    "result": "\n\n...52621 bytes truncated...\n\nThe tool call succeeded but the output was too long",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "ok"
+    }
+  },
+  {
+    "id": "tu_skill_not_found",
+    "tool": "Skill",
+    "input": {
+      "skill": "nonexistent"
+    },
+    "result": "Skill \"nonexistent\" not found. Available skills: review, test",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "not_found",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_edit_mismatch",
+    "tool": "Edit",
+    "input": {
+      "file_path": "/repo/a.ts",
+      "old_string": "foo",
+      "new_string": "bar"
+    },
+    "result": "<tool_use_error>String to replace not found in file.</tool_use_error>\nString: foo",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "tool_error",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_mcp_timeout",
+    "tool": "mcp__docagent__search",
+    "input": {
+      "query": "x"
+    },
+    "result": "MCP error -32001: Request timed out",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "timeout",
+      "kind": "interrupted",
+      "view": "interrupted"
+    }
+  },
+  {
+    "id": "tu_mcp_error",
+    "tool": "mcp__docagent__fetch",
+    "input": {
+      "url": "https://example.com"
+    },
+    "result": "MCP error -32603: Internal error",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "server_error",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_inferred_stderr",
+    "tool": "bash",
+    "input": {
+      "command": "ls /data/missing"
+    },
+    "result": "ls: cannot access '/data/missing': No such file or directory",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "not_found",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_inferred_exception",
+    "tool": "bash",
+    "input": {
+      "command": "python check.py"
+    },
+    "result": "loading config\nTraceback (most recent call last):\n  File \"check.py\", line 3, in <module>\n    raise ValueError(\"bad shape\")\nValueError: bad shape",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "exec_failed",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_read_only_log",
+    "tool": "bash",
+    "input": {
+      "command": "cat build.log"
+    },
+    "result": "make: *** [Makefile:4: all] Error 1\n2 errors generated",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "ok"
+    }
+  },
+  {
+    "id": "tu_normal_output",
+    "tool": "bash",
+    "input": {
+      "command": "ls && cat notes.txt"
+    },
+    "result": "src\nmake: *** done\n3 passed in 0.01s",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "ok"
+    }
+  },
+  {
+    "id": "tu_no_result",
+    "tool": "Bash",
+    "input": {
+      "command": "python long_job.py"
+    },
+    "result": "",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "no_result"
+    }
+  },
+  {
+    "id": "tu_cleared",
+    "tool": "Read",
+    "input": {
+      "file_path": "/repo/big.ts"
+    },
+    "result": "[Old tool result content cleared]",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "cleared"
+    }
+  },
+  {
+    "id": "tu_zero_failed",
+    "tool": "bash",
+    "input": {
+      "command": "cd /tmp/p0 && ./run_tests"
+    },
+    "result": "passed=22 failed=0\ncases=26 errors=0\nPASSED True ncases 27 failed []\ndav-2201 errors: 0",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "ok"
+    }
+  },
+  {
+    "id": "tu_zero_lint",
+    "tool": "bash",
+    "input": {
+      "command": "npm run lint"
+    },
+    "result": "✖ 2 problems (0 errors, 2 warnings)",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "ok"
+    }
+  },
+  {
+    "id": "tu_run_into_log",
+    "tool": "bash",
+    "input": {
+      "command": "bash build.sh > /tmp/opencode/b.log 2>&1; echo done; tail -3 /tmp/opencode/b.log"
+    },
+    "result": "make: *** [Makefile:91: all] Error 2",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "exec_failed",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_log_grep",
+    "tool": "bash",
+    "input": {
+      "command": "D=/tmp/opencode; grep -E \"passed|failed\" $D/run.log"
+    },
+    "result": "3 failed, 187 passed, 3987 deselected in 208.10s",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "ok"
+    }
+  },
+  {
+    "id": "tu_log_tail",
+    "tool": "bash",
+    "input": {
+      "command": "sleep 90; tail -2 /tmp/t9r2.log; ps aux | grep -c pytest"
+    },
+    "result": "3 failed, 187 passed in 208.10s\nDONE_RC=1",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "ok"
+    }
+  },
+  {
+    "id": "tu_build_tail",
+    "tool": "bash",
+    "input": {
+      "command": "cd build && make -j8 2>&1 | tail -5"
+    },
+    "result": "make: *** [Makefile:91: all] Error 2",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "exec_failed",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_read_only_shell_error",
+    "tool": "bash",
+    "input": {
+      "command": "ls /opt/missing 2>&1; cat env.log"
+    },
+    "result": "ls: cannot access '/opt/missing': No such file or directory\nFileNotFoundError: [Errno 2] No such file or directory: '/x/y'",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "not_found",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_inferred_heredoc",
+    "tool": "bash",
+    "input": {
+      "command": "python3 - <<'EOF'\nimport sys\nif len(sys.argv) > 1:\n    a = 1 || 2; b = 3\nsys.exit('bad config')\nEOF"
+    },
+    "result": "Traceback (most recent call last):\n  File \"<stdin>\", line 5, in <module>\nSystemExit: bad config",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "exec_failed",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_inferred_syntax",
+    "tool": "bash",
+    "input": {
+      "command": "echo \"unterminated"
+    },
+    "result": "bash: -c: line 1: unexpected EOF while looking for matching `\"'\nbash: -c: line 2: syntax error: unexpected end of file",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "shell_syntax",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_inferred_no_command",
+    "tool": "bash",
+    "input": {
+      "command": "npu-smi info"
+    },
+    "result": "bash: line 1: npu-smi: command not found",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "shell_syntax",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_inferred_permission",
+    "tool": "bash",
+    "input": {
+      "command": "cat /root/private.key"
+    },
+    "result": "cat: /root/private.key: Permission denied",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "permission",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_fallback_stderr",
+    "tool": "bash",
+    "input": {
+      "command": "ls /opt/missing 2>&1 || echo \"not installed\"; cat env.log"
+    },
+    "result": "ls: cannot access '/opt/missing': No such file or directory\nnot installed",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "suspected",
+      "kind": "suspected",
+      "view": "suspected"
+    }
+  },
+  {
+    "id": "tu_fallback_build",
+    "tool": "bash",
+    "input": {
+      "command": "make 2>&1 | tail -3 || echo \"build failed\"; ./bin"
+    },
+    "result": "make: *** [Makefile:91: all] Error 2\nbuild failed",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "suspected",
+      "kind": "suspected",
+      "view": "suspected"
+    }
+  },
+  {
+    "id": "tu_condition_stderr",
+    "tool": "bash",
+    "input": {
+      "command": "if cat /data/missing 2>&1; then echo yes; else echo no; fi"
+    },
+    "result": "cat: /data/missing: No such file or directory\nno",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "suspected",
+      "kind": "suspected",
+      "view": "suspected"
+    }
+  },
+  {
+    "id": "tu_suspect_test",
+    "tool": "bash",
+    "input": {
+      "command": "pytest tests/ -q"
+    },
+    "result": "3 failed, 187 passed in 2.10s",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "suspected",
+      "kind": "suspected",
+      "view": "suspected"
+    }
+  },
+  {
+    "id": "tu_exit_zero_build",
+    "tool": "Bash",
+    "input": {
+      "command": "make 2>&1 | tail -5"
+    },
+    "result": "Exit code 0\nmake: *** [Makefile:91: all] Error 2",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "exec_failed",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_inferred_exception_permission",
+    "tool": "bash",
+    "input": {
+      "command": "python3 analyze.py"
+    },
+    "result": "Traceback (most recent call last):\n  File \"analyze.py\", line 8, in <module>\n    out = open('/tmp/out/result.csv', 'w')\nPermissionError: [Errno 13] Permission denied: '/tmp/out/result.csv'",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "permission",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_pipe_closed",
+    "tool": "bash",
+    "input": {
+      "command": "python3 dump.py | head -5"
+    },
+    "result": "row 1\nrow 2\nrow 3\nrow 4\nrow 5\nTraceback (most recent call last):\n  File \"dump.py\", line 20, in <module>\n    print(line)\nBrokenPipeError: [Errno 32] Broken pipe",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": null,
+      "kind": null,
+      "view": "ok"
+    }
+  },
+    {
+      "id": "tu_exit_tail",
+      "tool": "bash",
+      "input": {
+        "command": "cd /tmp/opencode/app && python3 check.py"
+      },
+      "result": "Traceback (most recent call last):\n  File \"check.py\", line 3, in <module>\n    load(cfg)\n  File \"cfg.py\", line 9, in load\n    open(path)\nFileNotFoundError: [Errno 2] No such file or directory: '/tmp/opencode/app/cfg.json'\n\nExited with code 1",
+      "isError": false,
+      "expect": {
+        "state": "completed",
+        "errorType": "exec_failed",
+        "kind": "failed",
+        "view": "failed_inferred"
+      }
+    },
+    {
+      "id": "tu_exit_tail_zero",
+      "tool": "bash",
+      "input": {
+        "command": "cd /tmp/opencode/app && python3 check.py"
+      },
+      "result": "3 passed in 0.01s\n\nExited with code 0",
+      "isError": false,
+      "expect": {
+        "state": "completed",
+        "errorType": null,
+        "kind": null,
+        "view": "ok"
+      }
+    },
+    {
+      "id": "tu_exit_echo",
+      "tool": "bash",
+      "input": {
+        "command": "cd /tmp/opencode/app && bash build.sh > build.log 2>&1; echo \"BUILD_EXIT=$?\"; tail -5 build.log"
+      },
+      "result": "BUILD_EXIT=2",
+      "isError": false,
+      "expect": {
+        "state": "completed",
+        "errorType": "exec_failed",
+        "kind": "failed",
+        "view": "failed_inferred"
+      }
+    },
+    {
+      "id": "tu_failed_equals",
+      "tool": "bash",
+      "input": {
+        "command": "cd /tmp/opencode/app && python3 -m pytest tests -q 2>&1 | tail -3; echo \"passed=$PASSED failed=$FAILED\""
+      },
+      "result": "passed=20 failed=11",
+      "isError": false,
+      "expect": {
+        "state": "completed",
+        "errorType": "suspected",
+        "kind": "suspected",
+        "view": "suspected"
+      }
+    },
+    {
+      "id": "tu_runtime_error",
+      "tool": "bash",
+      "input": {
+        "command": "cd /tmp/opencode/app && python3 run.py"
+      },
+      "result": "Traceback (most recent call last):\n  File \"run.py\", line 12, in <module>\n    run()\nRuntimeError: acl init failed\n[ERROR] GE(100935) ERR99999 UNKNOWN applicaiton exception",
+      "isError": false,
+      "expect": {
+        "state": "completed",
+        "errorType": "exec_failed",
+        "kind": "failed",
+        "view": "failed_inferred"
+      }
+    },
+    {
+      "id": "tu_old_log",
+      "tool": "bash",
+      "input": {
+        "command": "tail -5 build.log"
+      },
+      "result": "make: *** [Makefile:91: all] Error 2",
+      "isError": false,
+      "expect": {
+        "state": "completed",
+        "errorType": null,
+        "kind": null,
+        "view": "ok"
+      }
+    },
+  {
+    "id": "tu_pytest_error",
+    "tool": "bash",
+    "input": {
+      "command": "cd /tmp/opencode/app && python3 -m pytest tests/ut -q 2>&1 | tail -4"
+    },
+    "result": "====================== ERROR tests/ut/ops/test_fused_moe.py =======================\n!!!!!!! Interrupted: 1 error during collection !!!!!!!\n14 warnings, 1 error in 0.12s",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "suspected",
+      "kind": "suspected",
+      "view": "suspected"
+    }
+  },
+  {
+    "id": "tu_permission_denied_use",
+    "tool": "Read",
+    "input": {
+      "file_path": "/repo/src/a.py"
+    },
+    "result": "Permission to use Read has been denied. IMPORTANT: You *may* attempt to accomplish this action using other tools that might naturally be used to accomplish this goal. If you believe this capability is essential to complete the user's request, STOP and explain to the user what you were trying to do and why you need this permission.",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "permission",
+      "kind": "failed",
+      "view": "failed_inferred"
+    }
+  },
+  {
+    "id": "tu_user_aborted_command",
+    "tool": "bash",
+    "input": {
+      "command": "python train.py"
+    },
+    "result": "The user aborted the command.",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "interrupted",
+      "kind": "interrupted",
+      "view": "interrupted"
+    }
+  },
+  {
+    "id": "tu_pytest_summary",
+    "tool": "bash",
+    "input": {
+      "command": "cd /tmp/opencode/app && python3 -m pytest tests/ut -q 2>&1 | tail -6"
+    },
+    "result": "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ============================\nrestored",
+    "isError": false,
+    "expect": {
+      "state": "completed",
+      "errorType": "suspected",
+      "kind": "suspected",
+      "view": "suspected"
+    }
+  }
+]

@@ -37,7 +37,10 @@ export interface ToolStatErrorType {
 export interface ToolStatItem {
   toolName: string;
   calls: number;
+  /** 失败的调用次数（含超时、被中止） */
   errors: number;
+  /** 输出里有报错迹象、没有确认失败的调用次数 */
+  suspected: number;
   /** 计时 Σ（DB 真实 + wire 回填；派发行计入本行、不进 meta.totalToolMs） */
   totalMs: number;
   timedCalls: number;
@@ -143,14 +146,14 @@ export async function collectScopeToolStats(prisma: PrismaClient, scope: Observe
   });
   if (rows.length === 0) return emptyStats();
 
-  // 错误行 superset（turns collector 错误摘要同款单点 OR）——错误判别走
-  // toolCallErrorKind 单一源（cancelled / failed / null）
+  // 出错与疑似出错的行（turns collector 错误摘要同款查询条件）——判别走
+  // toolCallErrorKind 单一源；疑似出错的行只计数，不计入出错次数
   const errorCalls = await prisma.toolCall.findMany({
     where: {
       turn: { sessionId: { in: rowIds } },
       OR: TOOL_CALL_ERROR_QUERY_OR,
     },
-    select: { toolCallId: true, state: true, errorType: true, resultJson: true },
+    select: { toolCallId: true, toolName: true, argsJson: true, state: true, errorType: true, errorMessage: true, resultJson: true },
   });
   const errorByToolCallId = new Map(errorCalls.map(c => [c.toolCallId, c]));
 
@@ -203,6 +206,7 @@ export async function collectScopeToolStats(prisma: PrismaClient, scope: Observe
         toolName: c.toolName,
         calls: 0,
         errors: 0,
+        suspected: 0,
         totalMs: 0,
         timedCalls: 0,
         untimedCalls: 0,
@@ -222,7 +226,8 @@ export async function collectScopeToolStats(prisma: PrismaClient, scope: Observe
     }
     t.calls++;
     if (c.isSkillRelated) t.isSkillRelated = true;
-    if (kind != null) {
+    if (kind === 'suspected') t.suspected++;
+    if (kind != null && kind !== 'suspected') {
       t.errors++;
       const key = kind === 'cancelled' ? 'cancelled' : (err?.errorType ?? kind);
       t.errorTypeCounts.set(key, (t.errorTypeCounts.get(key) ?? 0) + 1);
@@ -250,7 +255,7 @@ export async function collectScopeToolStats(prisma: PrismaClient, scope: Observe
     if (!cell) cell = memberRow[taskId] = { calls: 0, totalMs: 0, errors: 0, firstTurnId: null, turns: [], firstTs: Number.POSITIVE_INFINITY, turnMap: new Map() };
     cell.calls++;
     if (ms > 0) cell.totalMs += ms;
-    if (kind != null) cell.errors++;
+    if (kind != null && kind !== 'suspected') cell.errors++;
     const ts = turn.createdAt_ts?.getTime() ?? (turn.createdAt ? new Date(turn.createdAt).getTime() : 0);
     if (ts < cell.firstTs) {
       cell.firstTs = ts;
@@ -264,7 +269,7 @@ export async function collectScopeToolStats(prisma: PrismaClient, scope: Observe
     }
     turnCell.calls++;
     if (ms > 0) turnCell.totalMs += ms;
-    if (kind != null) turnCell.errors++;
+    if (kind != null && kind !== 'suspected') turnCell.errors++;
     if (ts < turnCell.firstTs) turnCell.firstTs = ts;
   }
 
@@ -284,6 +289,7 @@ export async function collectScopeToolStats(prisma: PrismaClient, scope: Observe
       toolName: t.toolName,
       calls: t.calls,
       errors: t.errors,
+      suspected: t.suspected,
       totalMs: t.totalMs,
       timedCalls: t.timedCalls,
       untimedCalls: t.untimedCalls,

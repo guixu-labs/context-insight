@@ -59,8 +59,12 @@ const caseOf = (key: string) => cases.find(c => c.key === key)!;
 const truncatedKeys = cases.filter(c => c.expect != null).map(c => c.key);
 /** 组合轮里的两次截断调用复用这两例的原文 */
 const COMBINED = ['codex-native', 'opencode-tail'] as const;
-/** 全会话有错误摘要的轮：marker-without-banner（失败调用）+ 组合轮（一次失败） */
-const ERROR_TURN_COUNT = 2;
+/** 同时是失败调用的样本：marker-without-banner（开头是失败用语）；opencode-tail-exit（结果结尾的退出码不为 0） */
+const FAILED_KEYS = ['marker-without-banner', 'opencode-tail-exit'];
+/** 只截断、不是失败调用的样本 */
+const ONLY_TRUNCATED_KEYS = truncatedKeys.filter(k => !FAILED_KEYS.includes(k));
+/** 全会话有错误摘要的轮：两条失败调用所在的轮 + 组合轮（一次失败） */
+const ERROR_TURN_COUNT = 3;
 
 // 技能读取轮：每轮一个 use 事件 + 读取调用。事件带两个正交事实——outputTruncation
 // （输出被截断）与 readCoverage（这次读到文件的哪些行，full/partial/unproven）；
@@ -259,8 +263,8 @@ describe('工具输出截断不是错误：run turns API 轮级摘要', () => {
     const byTurnId = new Map(items.map(i => [i.turnId, i]));
     for (const c of cases) {
       const digest = byTurnId.get(ctx.turnIds[c.key])!.errorDigest;
-      if (c.key === 'marker-without-banner') {
-        // 失败调用：有错误摘要，但不判截断
+      if (FAILED_KEYS.includes(c.key)) {
+        // 失败调用：有错误摘要（摘要里只有失败，截断本身不进摘要）
         expect(digest, c.key).toBeDefined();
         expect(digest!.details).toEqual([{ toolName: c.toolName, type: 'failed' }]);
         continue;
@@ -328,9 +332,9 @@ describe('工具输出截断：观测面与调用级提示', () => {
 
   it('总览不展示截断：全是截断调用的会话，总览头无截断提示、也不进 Error Turns 卡', () => {
     const onlyTruncated = serverItems
-      .filter(i => truncatedKeys.some(k => ctx.turnIds[k] === i.turnId))
+      .filter(i => ONLY_TRUNCATED_KEYS.some(k => ctx.turnIds[k] === i.turnId))
       .map(toOverviewTurn);
-    expect(onlyTruncated.length).toBe(truncatedKeys.length);
+    expect(onlyTruncated.length).toBe(ONLY_TRUNCATED_KEYS.length);
     const container = renderOverview(onlyTruncated);
     expect(container.querySelector('[data-slot="fact-chip"]')).toBeNull();
     expect(container.querySelector('[data-slot="fact-note"]')).toBeNull();

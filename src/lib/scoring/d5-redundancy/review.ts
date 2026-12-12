@@ -21,7 +21,7 @@ import {
   CandidateReviewScorer, candidateOf, clipText,
   type CandidateReviewGuide, type CandidateReviewPlan, type LocateCandidate, type ReviewCandidate, type ReviewFinding,
 } from '../core/candidate-review';
-import { isEnvFailure, parseDispatches, redispatchClusters, sameText, similarDispatchPairs, type DispatchCall, type DispatchPair } from '../core/loop-detect';
+import { isNotAgentFailure, parseDispatches, redispatchClusters, sameText, similarDispatchPairs, type DispatchCall, type DispatchPair } from '../core/loop-detect';
 
 // 派发 ≥2 记 簇长−1（首个不算；不要求连续——隔了一阵再把同一件事派出去，就是重派）。
 // 一次重派背后是十几 turn、M 级 token 的完整子会话，记 50 次调用当量：
@@ -118,7 +118,7 @@ function redispatchResult(def: ScoreItemSchema, calls: number, dispatches: Dispa
   const evidence: SubItemResult['evidence'] = [];
   for (const cluster of redispatchClusters(dispatches, same)) {
     for (let i = 1; i < cluster.dispatches.length; i++) {
-      if (isEnvFailure(cluster.dispatches[i - 1].call)) { exempted++; continue; }
+      if (isNotAgentFailure(cluster.dispatches[i - 1].call)) { exempted++; continue; }
       repeats++;
     }
     evidence.push(ev(cluster.dispatches[1].call.turnIndex,

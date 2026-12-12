@@ -11,10 +11,13 @@
 // 重新导入经 claude-jsonl adapter 走标准管线。保真边界：turns/toolCalls/token
 // 级数据齐全，会话的工作目录随 cc-session-meta 带出；system prompt / Full
 // Context 不含（opencode 原生 db 没有）。
+// 工具调用是否失败的结论不写在这里：导入时按正文和现行规则重新判断，供其他
+// 读取方使用的结论写在同目录的伴生文件里（tool-outcomes.ts）。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { envelopeFields } from '../shared/envelope';
+import { isFailureState } from '../tool-call-errors';
 
 interface ExportTurn {
   id: string;
@@ -81,6 +84,13 @@ function toISO(d: Date | null): string {
   return (d ?? new Date(0)).toISOString();
 }
 
+// 消息编号由轮次决定，不用随机数：同一个会话每次导出的正文完全相同，重复上传
+// 才能判定为内容不变。形态仍是 UUID。
+function messageIdOf(turnId: string): string {
+  const h = crypto.createHash('sha256').update(turnId).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 function toolResultText(tc: ExportToolCall): string {
   if (tc.resultJson == null) return '';
   try {
@@ -111,7 +121,7 @@ function turnGroupToLines(turns: ExportTurn[], toolCallsByTurn: Map<string, Expo
       lines.push(JSON.stringify({
         type: 'assistant',
         message: {
-          id: crypto.randomUUID(),
+          id: messageIdOf(t.id),
           role: 'assistant',
           content: blocks.length > 0 ? blocks : (t.content ?? ''),
           model: t.model ?? undefined,
@@ -139,11 +149,13 @@ function turnGroupToLines(turns: ExportTurn[], toolCallsByTurn: Map<string, Expo
           providerId: t.providerId ?? undefined,
           temperature: t.temperature ?? undefined,
           maxTokens: t.maxTokens ?? undefined,
+          // 来源记录的失败：把来源给出的类别和说明一起带出（codex 命令的退出码
+          // 不在输出文本里，导入时正文判断不出来）。状态正常的调用即使行上记了
+          // 类别也不带：那是从正文推断出的结论，导入时按现行规则重新判断
           toolCalls: tcs.map(tc => ({
             toolUseId: tc.toolCallId,
             state: tc.state,
-            errorType: tc.errorType ?? undefined,
-            errorMessage: tc.errorMessage ?? undefined,
+            ...(isFailureState(tc.state) ? { errorType: tc.errorType ?? undefined, errorMessage: tc.errorMessage ?? undefined } : {}),
             durationMs: tc.durationMs || undefined,
             startedAt: tc.startedAt ? tc.startedAt.toISOString() : undefined,
             completedAt: tc.completedAt ? tc.completedAt.toISOString() : undefined,
@@ -160,7 +172,9 @@ function turnGroupToLines(turns: ExportTurn[], toolCallsByTurn: Map<string, Expo
               type: 'tool_result',
               tool_use_id: tc.toolCallId,
               content: toolResultText(tc),
-              is_error: tc.state !== 'ok',
+              // is_error 只表示来源记录的失败。根据结果内容判断出的失败与疑似失败
+              // 不写在这里，它们写在同目录的工具调用成败伴生文件里
+              is_error: isFailureState(tc.state),
             })),
           },
           timestamp: ts,

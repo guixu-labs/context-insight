@@ -112,6 +112,23 @@ beforeAll(async () => {
       mkTurn(dualProxy.id, 0, '2026-10-13T06:00:10Z', 'rfmv-dual-proxy-0'),
     ],
   });
+
+  // 疑似失败的技能工具调用：技能事件 success 不按失败改写（与 turn-split 里
+  // outcome.status === 'suspected' 视为成功的口径一致）
+  const soloTurn0 = await prisma.turn.findFirstOrThrow({
+    where: { sessionId: soloRow.id, turnIndex: 0 },
+    select: { id: true },
+  });
+  await prisma.skillEvent.create({
+    data: { turnId: soloTurn0.id, skillName: 'rfmv-skill', skillVersion: 1, eventType: 'invoke', success: true, durationMs: 30 },
+  });
+  await prisma.toolCall.create({
+    data: {
+      turnId: soloTurn0.id, toolCallId: 'rfmv-tc-suspected', toolName: 'Skill', state: 'completed',
+      isSkillRelated: true, errorType: 'suspected', errorMessage: '3 failed, 187 passed in 2.10s',
+      resultJson: '3 failed, 187 passed in 2.10s', argsJson: '{"skill":"rfmv-skill"}',
+    },
+  });
 });
 
 afterAll(async () => {
@@ -154,6 +171,18 @@ describe('run-first 刀I1：成员视图转发（session 独有能力的 run 对
     const body = await res.json();
     expect(body.items).toHaveLength(2);
     expect(body.items.map((t: { content: string }) => t.content)).toEqual(['rfmv-solo-0', 'rfmv-solo-1']);
+  });
+
+  it('member-turns：疑似失败的技能工具调用不把技能事件记为失败，success 保持真值', async () => {
+    const res = await call(runMemberTurnsGET, `solo:${SOLO_SID}`, '?includeMeta=true');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const turn = body.items.find((t: { skillEvents?: Array<{ success: boolean; skillName: string; errorMessage: string | null }> }) => (t.skillEvents ?? []).length > 0);
+    expect(turn).toBeTruthy();
+    expect(turn.skillEvents).toHaveLength(1);
+    expect(turn.skillEvents[0].skillName).toBe('rfmv-skill');
+    expect(turn.skillEvents[0].success).toBe(true);
+    expect(turn.skillEvents[0].errorMessage).toBeNull();
   });
 
   it('framework 随 scope 成员消歧行注入：同 sid 双行不串行（原生优先）', async () => {

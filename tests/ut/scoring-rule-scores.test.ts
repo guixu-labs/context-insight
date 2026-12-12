@@ -80,7 +80,7 @@ describe('ruleScoresOf：评分卡规则层（Run 融合取分口径）', () => 
     const calls = [call(0, same), call(1, same), call(2, same), call(3), call(4), call(5)];
     const r = await ruleScoresOf([turn(0)], calls);
     expect(itemOf(r, 'D5.repeat').score).toBe(1);
-    expect(itemOf(r, 'D5.repeat').formula).toContain('环境原因导致的重试 2 次不计');
+    expect(itemOf(r, 'D5.repeat').formula).toContain('后的重试 2 次不计');
     expect(itemOf(r, 'D5.toolErrors').score).toBe(1);
     expect(r.d5).toBe(1);
   });

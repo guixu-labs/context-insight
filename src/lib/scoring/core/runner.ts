@@ -37,7 +37,7 @@ export const LLM_PROMPT_VERSION = 'run-judge-v4';
  * 判定规则的版本，记在卡上。改了规则评分器（证据怎么列、怎么判）时升这一位：按旧版本算的卡
  * 打开时提示重新计算或重新评审（outdatedOf），卡本身不改写。
  */
-export const RULE_ITEM_VERSION = 7;
+export const RULE_ITEM_VERSION = 8;
 const LLM_CONCURRENCY = 3;
 
 export interface RunScorecardOptions {

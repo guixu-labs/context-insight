@@ -1422,7 +1422,7 @@ describe('D5 重复尝试（重派 + 原样重复）', () => {
     }), 'D5.repeat');
     expect(r.value).toBe(0);
     expect(r.score).toBe(1);
-    expect(r.formula).toContain('环境原因导致的重试 2 次不计');
+    expect(r.formula).toContain('后的重试 2 次不计');
   });
 
   // 派发一条子任务：标题 + 交给子代理的正文。正文 = 共用的说明 + 这一次任务自己的部分，
@@ -1672,8 +1672,8 @@ describe('D5.toolErrors 工具调用出错（可避免/环境二分 + 首错切�
     const r = await runItem(input({
       toolCalls: [
         ...Array.from({ length: 18 }, (_, i) => call(i, i + 1, null)),
-        call(18, 19, 'tool_error', 'Request timed out after 30000ms'),
-        call(19, 20, 'tool_error', 'ECONNREFUSED 127.0.0.1:8080'),
+        call(18, 19, 'timeout', 'Request timed out after 30000ms'),
+        call(19, 20, 'server_error', 'ECONNREFUSED 127.0.0.1:8080'),
       ],
     }), 'D5.toolErrors');
     expect(r.score).toBe(1);

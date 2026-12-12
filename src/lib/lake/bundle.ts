@@ -24,7 +24,7 @@ import { listBundles, materializeBundle, uploadBundleFolder, ensureLfsBootstrapF
 import { defaultLakeRemote } from './remote';
 import { requirePushCredentials } from './auth';
 import { parseSubmitInfo, extractSubmitter } from './notes';
-import { governText, redactInPlace, scanResidue, GovernanceError, MAX_SESSION_BYTES } from './governance';
+import { governText, governJsonFile, GovernanceError, MAX_SESSION_BYTES } from './governance';
 import { xLake } from './export';
 import { stageInsightSession, validateCategory, type SessionRow } from './index';
 import { envelopeFields } from '../shared/envelope';
@@ -144,25 +144,12 @@ function governStagedBundle(stagingBundle: string, runId: string): void {
     if (residue.length > 0) residues.push(...residue.map(r => `${rel}: ${r}`));
     fs.writeFileSync(plain, output);
   }
-  // .json（manifest/report/meta/会话 meta）：深度清洗（结构层值域，JSON 结构
-  // 保持）→ 复检。manifest 里的 output.text 成员输出摘要同样是不可信输入。
+  // .json（manifest/report/meta/工具调用成败的伴生文件）：深度清洗 → 复检。
+  // manifest 里的 output.text 成员输出摘要、伴生文件里的依据原文同样是不可信输入。
   // workflow.schema.json 是随包权威件（非不可信捕获内容）：redact/重格式化
   // 会破坏与 opsbot 内置权威的字节一致性，整组豁免。
   for (const rel of files.filter(f => f.endsWith('.json') && path.basename(f) !== WORKFLOW_SCHEMA_FILE)) {
-    const file = path.join(stagingBundle, rel);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    } catch {
-      residues.push(`${rel}: JSON 解析失败`);
-      continue;
-    }
-    const changed = redactInPlace(parsed);
-    // 复检用紧凑序列化：scanResidue 的结构层检查按行 JSON.parse，多行美化
-    // 形态每行不是合法 JSON 会漏检嵌套敏感键
-    const residue = scanResidue(JSON.stringify(parsed));
-    if (residue.length > 0) residues.push(...residue.map(r => `${rel}: ${r}`));
-    if (changed) fs.writeFileSync(file, JSON.stringify(parsed, null, 2) + '\n');
+    for (const hit of governJsonFile(path.join(stagingBundle, rel))) residues.push(`${rel}: ${hit}`);
   }
   if (residues.length > 0) {
     throw new GovernanceError(`上传熔断：清洗后仍检出疑似密钥残留，已拒绝上传。检出项（值已截断）：\n${residues.slice(0, 10).join('\n')}`);

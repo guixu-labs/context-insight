@@ -226,6 +226,11 @@ export function PerfToolTime({
                               执行出错 {t.errors} 次
                             </span>
                           )}
+                          {t.suspected > 0 && (
+                            <span className="shrink-0 rounded-full bg-orange-500/10 px-1.5 py-px text-[10px] font-medium leading-4 text-orange-600" title="输出里有报错的迹象，没有确认失败">
+                              疑似出错 {t.suspected} 次
+                            </span>
+                          )}
                           <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
                             {t.calls} 次
                           </span>
@@ -324,6 +329,11 @@ export function PerfToolTime({
                       {selectedTool.errors > 0 && (
                         <span className="shrink-0 rounded-full bg-red-500/10 px-1.5 py-px text-[10px] font-medium leading-4 text-red-600">
                           执行出错 {selectedTool.errors} 次
+                        </span>
+                      )}
+                      {selectedTool.suspected > 0 && (
+                        <span className="shrink-0 rounded-full bg-orange-500/10 px-1.5 py-px text-[10px] font-medium leading-4 text-orange-600">
+                          疑似出错 {selectedTool.suspected} 次
                         </span>
                       )}
                     </div>
