@@ -111,7 +111,7 @@ describe('runMateAgentDimension 保底重试（最多两次）', () => {
     const r = await runMateAgentDimension('retry-t6', null as never, 'D6', { tool: 'claude', timeoutMs: 1000 }, items);
     expect(spawnMock).toHaveBeenCalledTimes(2);
     expect(r.items).toHaveLength(1);
-    expect(r.parseError).toContain('有 2 个子项没有给出结论：D6.stalled、D6.progressReport');
+    expect(r.parseError).toContain('有 2 处没有给出结论：D6.stalled；D6.progressReport');
     expect(r.parseError).toContain('重试后仍失败');
     expect(r.nonRetryable).toBe(false);
   });
@@ -121,6 +121,18 @@ describe('runMateAgentDimension 保底重试（最多两次）', () => {
     const { runMateAgentDimension } = await import('../../src/lib/scoring/mate-agent/runner');
     const r = await runMateAgentDimension('retry-t7', null as never, 'D6', { tool: 'claude', timeoutMs: 1000 }, [{ id: 'D6.classification' }, { id: 'D6.stalled' }] as never[]);
     expect(spawnMock).toHaveBeenCalledTimes(1);
+    expect(r.parseError).toBeNull();
+  });
+
+  it('候选复核子项：候选清单有几条，证据里就要有几条带结论；一条都没给时补评并点名', async () => {
+    const partial = '{"dimensionId":"D6","items":[{"itemId":"D6.progressReport","value":0,"evidence":[]}]}';
+    const full = '{"dimensionId":"D6","items":[{"itemId":"D6.progressReport","value":0,"evidence":[{"index":1,"note":"没有说明进展","impact":"bad"},{"index":2,"note":"说明了进展","impact":"good"}]}]}';
+    spawnMock.mockReturnValueOnce(fakeChild(partial)).mockReturnValueOnce(fakeChild(full));
+    const { runMateAgentDimension } = await import('../../src/lib/scoring/mate-agent/runner');
+    const opts = { tool: 'claude', timeoutMs: 1000, candidateCounts: { 'D6.progressReport': 2 } } as never;
+    const r = await runMateAgentDimension('retry-t8', null as never, 'D6', opts, [{ id: 'D6.progressReport' }] as never[]);
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+    expect(String(spawnMock.mock.calls[1][1][1])).toContain('D6.progressReport 的 2 条候选');
     expect(r.parseError).toBeNull();
   });
 

@@ -80,8 +80,13 @@ describe('测试结果：没通过、没跑成、重跑通过', () => {
 
   it('没通过、之后没有重跑也没有同一个检查通过：仍然是 0 分', () => {
     const r = settle([finding(1, 'failed', { passed: 30, failed: 1 }), finding(3, 'passed')]);
-    expect(r).toMatchObject({ status: 'ok', score: 0, value: '有验证没有通过（30 个通过 / 1 个失败）' });
+    expect(r).toMatchObject({ status: 'ok', score: 0, verdict: 'failed', value: '有验证没有通过（30 个通过 / 1 个失败）' });
     expect(r.evidence[0].impact).toBe('bad');
+  });
+
+  it('判定跟程序算出的结果走：只通过一部分的是 partial，都通过的是 passed', () => {
+    expect(settle([finding(1, 'partial', { passed: 30, failed: 1 })])).toMatchObject({ score: 0.97, verdict: 'partial', value: '部分通过（30 个通过 / 1 个失败）' });
+    expect(settle([finding(2, 'passed')])).toMatchObject({ score: 1, verdict: 'passed' });
   });
 
   it('没跑成的不会被后面的通过盖掉，也不参与「同一个检查后来通过」的判断', () => {

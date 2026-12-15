@@ -169,6 +169,8 @@ export async function runScorecardWithMate(
   try {
     // 候选复核子项：候选清单写进各自维度的材料目录，agent 给出的证据在合并后由程序汇总（applyCandidateReviews）
     const reviewers = candidateReviewers(registry);
+    const plans = new Map(reviewers.map(r => [r.id, r.plan(run.merged)] as const));
+    const candidateCounts = Object.fromEntries([...plans].filter(([, p]) => p.candidates.length > 0).map(([id, p]) => [id, p.candidates.length]));
     const dirNameOf = (sessionId?: string): string | undefined => (sessionId == null || sessionId === run.rootTaskId
       ? undefined
       : [...dirOf.entries()].find(([, taskId]) => taskId === sessionId)?.[0] ?? sessionId);
@@ -181,6 +183,7 @@ export async function runScorecardWithMate(
         tool,
         framework: run.sessions[0].framework,
         concurrency: options.concurrency ?? 3,
+        candidateCounts,
         defs: registry.defs,
         guide: await readGuide(),
         rootDir,
@@ -197,7 +200,7 @@ export async function runScorecardWithMate(
           }
           for (const reviewer of reviewers) {
             if (path.basename(dir).startsWith(reviewer.id.split('.')[0])) {
-              await fs.writeFile(path.join(dir, reviewer.guide.docName), renderReviewDoc(reviewer.guide, reviewer.plan(run.merged), sessionNameOf), 'utf-8');
+              await fs.writeFile(path.join(dir, reviewer.guide.docName), renderReviewDoc(reviewer.guide, plans.get(reviewer.id)!, sessionNameOf), 'utf-8');
             }
           }
           if (!sessionsDir) return;

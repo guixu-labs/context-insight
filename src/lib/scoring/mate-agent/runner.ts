@@ -85,6 +85,8 @@ export interface MateAgentRunOptions {
   extraMaterial?: (dir: string) => Promise<void>;
   /** 追加在任务说明后面的材料说明（run：其余会话的子目录在哪、证据怎么指到它们） */
   materialNote?: string;
+  /** 候选复核子项各自有几条候选要评（子项 id → 条数）：评审员哪条候选都没给结论时按没评完处理 */
+  candidateCounts?: Record<string, number>;
 }
 
 /** mate 失败留痕目录（默认用户数据目录；测试可用 MATE_AGENT_LOG_DIR 覆写） */
@@ -109,6 +111,7 @@ export async function writeMateFailureLog(
     `durationMs: ${out.durationMs}`,
     '── raw（截断 64K）──',
     out.raw.slice(0, 65536),
+    ...(out.raw.length > 65536 ? ['── raw 的结尾（最后 16K：评审员的最后几步在这里）──', out.raw.slice(-16384)] : []),
     '── stderr（截断 4K）──',
     out.stderr.slice(0, 4096),
   ].join('\n');
@@ -284,7 +287,8 @@ export async function runMateAgentDimension(
   try {
   if (opts.extraMaterial) await opts.extraMaterial(dir);
   const guide = opts.guide ?? await readGuide();
-  const timeoutMs = opts.timeoutMs ?? 900000;
+  // 大运行（上百个会话）的自主性维度要逐条看很多会话，15 分钟不够：按 30 分钟
+  const timeoutMs = opts.timeoutMs ?? 1800000;
   const basePrompt = () => buildDimensionPrompt(guide, dimensionId, dimensionLabel(opts.defs, dimensionId), dir, dynamicItemsSection(items), opts.materialNote ? `\n\n${opts.materialNote}` : '');
   const opencodeFlags = opts.tool === 'opencode' ? probeOpenCodeRun().flags : null;
   const attempt = (suffix: string): Promise<RunOutcome> =>
@@ -296,7 +300,20 @@ export async function runMateAgentDimension(
     const got = o.parsed != null && typeof o.parsed === 'object' && Array.isArray((o.parsed as { items?: unknown }).items)
       ? new Set(((o.parsed as { items: Array<{ itemId?: unknown }> }).items).map(i => i?.itemId).filter((v): v is string => typeof v === 'string'))
       : new Set<string>();
-    return items.map(i => i.id).filter(id => !got.has(id));
+    const missing = items.map(i => i.id).filter(id => !got.has(id));
+    // 候选复核子项：按证据里带结论的候选编号数，没给结论的候选也算没评
+    const list = o.parsed != null && typeof o.parsed === 'object' && Array.isArray((o.parsed as { items?: unknown }).items)
+      ? (o.parsed as { items: Array<{ itemId?: unknown; evidence?: Array<{ index?: unknown; note?: unknown }> }> }).items
+      : [];
+    for (const [id, total] of Object.entries(opts.candidateCounts ?? {})) {
+      if (!id.startsWith(`${dimensionId}.`)) continue;
+      const covered = new Set((list.find(i => i?.itemId === id)?.evidence ?? [])
+        .filter(e => typeof e?.note === 'string' && e.note.trim())
+        .map(e => e?.index)
+        .filter((v): v is number => typeof v === 'number'));
+      if (covered.size < total) missing.push(`${id} 的 ${total - covered.size} 条候选`);
+    }
+    return missing;
   };
   const complete = (o: RunOutcome): boolean => hasItems(o) && (items.length === 0 || missingOf(o).length === 0);
 
@@ -327,7 +344,7 @@ export async function runMateAgentDimension(
     ?? (Array.isArray(parsedItems) ? null : '子项 items 缺失或非数组');
   const missing = parseError ? [] : missingOf(out);
   if (missing.length > 0) {
-    parseError = `有 ${missing.length} 个子项没有给出结论：${missing.join('、')}`;
+    parseError = `有 ${missing.length} 处没有给出结论：${missing.join('；')}`;
   }
   if (parseError) {
     const log = await writeMateFailureLog(taskId, dimensionId, { ...out, parseError, durationMs });
