@@ -23,6 +23,8 @@ export interface BundleSchemaResult {
   errors: string[];
 }
 
+// 导出方（这里）给契约登记新版本时，消费方也要同步：sift 的对账有同一份信任清单
+// （sift 仓库 src/sift/audit/run.py 的 TRUSTED_SCHEMA_SHA256S），漏登记会让新导出的 bundle 无法对账。
 const TRUSTED_SCHEMA_SHA256S = new Set([
   '96e1849c164abed1163a08fef866c8c204caa70a2812ed91c13ac38d8c9c8d07',
   'd8eba1abac8008a259dd3602b436b03816b1ed63c99439d13bf7321619063a0f',

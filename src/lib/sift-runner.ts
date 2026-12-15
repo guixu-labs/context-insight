@@ -54,6 +54,32 @@ export interface SiftEvent {
 type JudgeKey = "条件性" | "禁令" | "步骤" | "控制流"
 
 const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]/g
+/** 给 sift 的输出行宽：一条消息占一行即可，取一个大到不会折行的值。 */
+const SIFT_OUTPUT_WIDTH = 4096
+/** 保留 sift 标准输出的最后这些行，用来在失败时找出错误原因。 */
+const OUTPUT_TAIL_LINES = 60
+
+/**
+ * sift 进程非 0 退出时，给出页面上显示的失败信息。
+ *
+ * sift 把错误原因打印在标准输出（以 "Error:" 开头，运行类故障后面还会跟一行 "根因: …"），
+ * 标准错误通常是空的。所以先从标准输出里取最后一条错误，取不到时退回标准错误的末尾。
+ */
+export function describeSiftFailure(code: number | null, stdoutTail: readonly string[], stderrTail: string): string {
+  const prefix = `sift audit 失败${code != null ? ` (exit ${code})` : ""}`
+  const lines = stdoutTail.map((raw) => raw.replace(ANSI_RE, "").replace(/\r/g, "").trim()).filter(Boolean)
+  let reason = ""
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!/^Error:/.test(lines[i])) continue
+    // 错误行之后紧跟的「根因」行是同一条消息的排查建议；行首的 "Error:" 与前面的「sift audit 失败」重复，去掉
+    const group = [lines[i].replace(/^Error:\s*/, "")]
+    for (let j = i + 1; j < lines.length && /^根因:/.test(lines[j]); j++) group.push(lines[j])
+    reason = group.join("；").slice(-600)
+    break
+  }
+  if (!reason) reason = stderrTail.trim().slice(-500)
+  return reason ? `${prefix}：${reason}` : `${prefix}。`
+}
 
 /** 看门狗：连续静默超过此时长（无 stdout 行）→ 判挂死杀进程。LLM 单批实测可达 21min，
  * 取 12min：比正常最慢批次略宽，又能比 30min 硬超时更早暴露孤儿/死进程。 */
@@ -319,6 +345,10 @@ function runSiftAuditStreaming(opts: {
 
     function handleLine(raw: string): void {
       const line = raw.replace(ANSI_RE, "").replace(/\r/g, "").trim()
+      if (line) {
+        stdoutTail.push(line)
+        if (stdoutTail.length > OUTPUT_TAIL_LINES) stdoutTail.shift()
+      }
       if (!line) return
       lastProgressMsg = line
       // 看门狗喂狗：sift 还在输出（哪怕只是重试提示）就不算挂死
@@ -333,7 +363,9 @@ function runSiftAuditStreaming(opts: {
     let proc: ChildProcess
     try {
       proc = spawn("sift", args, {
-        env: { ...process.env, PYTHONUNBUFFERED: "1" },
+        // sift 用 rich 打印,输出不是终端时按 80 列折行,一条错误会被拆成多行。
+        // 把行宽设宽,让一条消息占一行,失败时才能完整取出错误原因。
+        env: { ...process.env, PYTHONUNBUFFERED: "1", COLUMNS: String(SIFT_OUTPUT_WIDTH) },
         stdio: ["ignore", "pipe", "pipe"],
       })
     } catch (e: unknown) {
@@ -344,6 +376,7 @@ function runSiftAuditStreaming(opts: {
 
     let stdoutBuf = ""
     let stderrBuf = ""
+    const stdoutTail: string[] = []
     proc.stdout?.on("data", (chunk: Buffer) => {
       stdoutBuf += chunk.toString("utf8")
       const lines = stdoutBuf.split(/\n/)
@@ -412,12 +445,10 @@ function runSiftAuditStreaming(opts: {
       clearTimeout(silenceTimer)
       if (stdoutBuf) handleLine(stdoutBuf)
       if (code !== 0) {
-        const tail = stderrBuf.trim().slice(-500)
-        logError("sift", "audit 失败", { code: code ?? null, tail: tail.slice(0, 300), ms: Date.now() - t0 })
-        onEvent({
-          stage: "error",
-          msg: `sift audit 失败${code != null ? ` (exit ${code})` : ""}${tail ? `: ${tail}` : ""}`,
-        })
+        const stderrTail = stderrBuf.trim().slice(-500)
+        const reason = describeSiftFailure(code, stdoutTail, stderrTail)
+        logError("sift", "audit 失败", { code: code ?? null, reason, tail: stderrTail.slice(0, 300), ms: Date.now() - t0 })
+        onEvent({ stage: "error", msg: reason })
         resolve()
         return
       }

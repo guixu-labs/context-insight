@@ -156,6 +156,45 @@ describe("runSiftAuditStreaming (via makeStreamingAuditResponse)", () => {
     expect((events.at(-1) as { msg: string }).msg).toMatch(/exit 2/)
   })
 
+  it("非 0 退出：sift 写在标准输出的错误原因进入 error 事件（契约文件不认可的场景）", async () => {
+    spawnMock.mockImplementation(() => {
+      const child = new FakeChild()
+      setImmediate(() => {
+        child.stdout.emit(
+          "data",
+          Buffer.from(
+            [
+              "对账 transcript 1/3: member-1.jsonl",
+              "\x1b[31mError:\x1b[0m /data/run/workflow.schema.json: workflow.schema.json 不是 sift 认可的版本，实际 SHA-256 d8eba1ab",
+              "",
+            ].join("\n"),
+          ),
+        )
+        child.emit("close", 2)
+      })
+      return child
+    })
+    const { makeStreamingAuditResponse } = await import("@/lib/sift-runner")
+
+    const res = makeStreamingAuditResponse(["audit", "/tmp/skill", "-o", tmpOut], tmpOut)
+    const text = await res.text()
+    const events = text.trim().split("\n").map((l) => JSON.parse(l))
+    const msg = (events.at(-1) as { msg: string }).msg
+    expect(events.at(-1)).toMatchObject({ stage: "error" })
+    expect(msg).toBe("sift audit 失败 (exit 2)：/data/run/workflow.schema.json: workflow.schema.json 不是 sift 认可的版本，实际 SHA-256 d8eba1ab")
+  })
+
+  it("调用 sift 时把输出行宽设宽（一条错误占一行）", async () => {
+    spawnMock.mockImplementation(happyImpl([]))
+    const { makeStreamingAuditResponse } = await import("@/lib/sift-runner")
+
+    const res = makeStreamingAuditResponse(["audit", "/tmp/skill", "-o", tmpOut], tmpOut)
+    await res.text()
+    const env = spawnMock.mock.calls.at(-1)?.[2]?.env as Record<string, string>
+    expect(env.COLUMNS).toBe("4096")
+    expect(env.PYTHONUNBUFFERED).toBe("1")
+  })
+
   it("退出 0 但无 audit-report.json → error", async () => {
     spawnMock.mockImplementation(() => {
       const child = new FakeChild()
@@ -178,6 +217,36 @@ describe("runSiftAuditStreaming (via makeStreamingAuditResponse)", () => {
     const res = makeStreamingAuditResponse(["audit", "/tmp/skill", "-o", tmpOut], tmpOut, cleanup)
     await res.text()
     expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("describeSiftFailure（从 sift 的输出里取失败原因）", () => {
+  it("取最后一条 Error 行，并带上紧跟的根因行", async () => {
+    const { describeSiftFailure } = await import("@/lib/sift-runner")
+    const msg = describeSiftFailure(
+      1,
+      ["[步骤] 批 1/24 判定 10 条…", "Error: opencode session export 超时(timeout 60s)", "根因: 超时 — 重试并减小声明规模"],
+      "",
+    )
+    expect(msg).toBe("sift audit 失败 (exit 1)：opencode session export 超时(timeout 60s)；根因: 超时 — 重试并减小声明规模")
+  })
+
+  it("输入类错误只有一行 Error；颜色控制码被去掉", async () => {
+    const { describeSiftFailure } = await import("@/lib/sift-runner")
+    const msg = describeSiftFailure(2, ["\x1b[31mError:\x1b[0m workflow.schema.json 不是 sift 认可的版本"], "")
+    expect(msg).toBe("sift audit 失败 (exit 2)：workflow.schema.json 不是 sift 认可的版本")
+  })
+
+  it("标准输出里没有 Error 行时，退回标准错误的末尾", async () => {
+    const { describeSiftFailure } = await import("@/lib/sift-runner")
+    const msg = describeSiftFailure(1, ["[步骤] 批 1/24 判定 10 条…"], "Traceback …\nValueError: bad json\n")
+    expect(msg).toBe("sift audit 失败 (exit 1)：Traceback …\nValueError: bad json")
+  })
+
+  it("两边都没有内容时只说明退出码；进程被终止（没有退出码）也能说明", async () => {
+    const { describeSiftFailure } = await import("@/lib/sift-runner")
+    expect(describeSiftFailure(2, [], "")).toBe("sift audit 失败 (exit 2)。")
+    expect(describeSiftFailure(null, [], "")).toBe("sift audit 失败。")
   })
 })
 

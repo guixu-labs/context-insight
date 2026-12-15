@@ -6,7 +6,7 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-export const VERSION = "1.0.10"
+export const VERSION = "1.0.11"
 
 // 版本的两档展示形态，按所在位置有没有版面约束取舍：
 //   VERSION_DISPLAY          完整——`v1.0.9-beta.20261128.45.2`（发布流水线生成的预发布号带
