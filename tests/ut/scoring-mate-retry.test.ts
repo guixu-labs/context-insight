@@ -88,6 +88,42 @@ describe('runMateAgentDimension 保底重试（最多两次）', () => {
     expect(fs.readFileSync(logFile!, 'utf-8')).toContain('纯文字回复二');
   });
 
+  it('输出是合法 JSON 但子项列表是空的 → 自动补评一次，指令点名缺的子项', async () => {
+    spawnMock
+      .mockReturnValueOnce(fakeChild('{"dimensionId":"D6","items":[]}'))
+      .mockReturnValueOnce(fakeChild(GOOD));
+    const { runMateAgentDimension } = await import('../../src/lib/scoring/mate-agent/runner');
+    const r = await runMateAgentDimension('retry-t5', null as never, 'D6', { tool: 'claude', timeoutMs: 1000 }, [{ id: 'D6.classification' }] as never[]);
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+    const again = String(spawnMock.mock.calls[1][1][1]);
+    expect(again).toContain('D6.classification');
+    expect(again).toContain('没有给出这些子项的结论');
+    expect(r.parseError).toBeNull();
+    expect(r.items).toHaveLength(1);
+  });
+
+  it('补评后仍缺子项：已有的结论保留，失败原因列出缺的子项并留痕（卡上按只完成一部分处理）', async () => {
+    spawnMock
+      .mockReturnValueOnce(fakeChild('{"dimensionId":"D6","items":[]}'))
+      .mockReturnValueOnce(fakeChild(GOOD));
+    const { runMateAgentDimension } = await import('../../src/lib/scoring/mate-agent/runner');
+    const items = [{ id: 'D6.classification' }, { id: 'D6.stalled' }, { id: 'D6.progressReport' }] as never[];
+    const r = await runMateAgentDimension('retry-t6', null as never, 'D6', { tool: 'claude', timeoutMs: 1000 }, items);
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+    expect(r.items).toHaveLength(1);
+    expect(r.parseError).toContain('有 2 个子项没有给出结论：D6.stalled、D6.progressReport');
+    expect(r.parseError).toContain('重试后仍失败');
+    expect(r.nonRetryable).toBe(false);
+  });
+
+  it('子项都给了结论（包括不适用）→ 不补评', async () => {
+    spawnMock.mockReturnValueOnce(fakeChild('{"dimensionId":"D6","items":[{"itemId":"D6.classification","value":0},{"itemId":"D6.stalled","verdict":"na"}]}'));
+    const { runMateAgentDimension } = await import('../../src/lib/scoring/mate-agent/runner');
+    const r = await runMateAgentDimension('retry-t7', null as never, 'D6', { tool: 'claude', timeoutMs: 1000 }, [{ id: 'D6.classification' }, { id: 'D6.stalled' }] as never[]);
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    expect(r.parseError).toBeNull();
+  });
+
   it('模型服务额度用完（一行 JSON 错误、非零退出）→ 不重试，失败原因说人话', async () => {
     const quota = JSON.stringify({ type: 'error', error: { type: 'provider.quota', message: 'Free usage limit reached. Free models work in OpenCode (https://opencode.ai)' } });
     spawnMock.mockReturnValueOnce(fakeChild(quota, 1));

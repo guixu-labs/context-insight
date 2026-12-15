@@ -29,6 +29,7 @@ import { inputForItem } from './execute';
 import { scorecardStore, type ScorecardStore } from './store';
 import type { Scorecard, SubItemResult } from './types';
 import type { MateAgentParsed } from '../mate-agent/coerce';
+import { splitChecklist } from './judge';
 
 export interface RunMateReviewOptions {
   store?: ScorecardStore;
@@ -130,6 +131,12 @@ export function applyCandidateReviews(
   return reaggregateWith(replaced, registry.defs);
 }
 
+/** 交给评审员的验收清单：程序整理的验收条件按固定编号列出 */
+export function renderAcceptanceChecklist(acceptance: string): string {
+  const items = splitChecklist(acceptance);
+  return `# 验收条件（程序从派发给各任务的任务说明里整理，共 ${items.length} 条）\n\n${items.map((t, i) => `${i + 1}. ${t}`).join('\n')}\n`;
+}
+
 export async function runScorecardWithMate(
   runId: string,
   prisma: PrismaClient,
@@ -182,6 +189,12 @@ export async function runScorecardWithMate(
           : undefined,
         // 每个维度的材料目录里放该维度的候选清单，以及一个指向其余会话材料的入口（符号链接；放不下就给一份路径清单）
         extraMaterial: async dir => {
+          // 程序从任务说明里整理出了验收条件时，把固定编号的清单交给评审员：验收清单的来源和条数由程序定，
+          // 不让评审员每次自己去找（两次评审找到不同的声明，可判条数和分数就跟着变）
+          const acceptance = run.merged.workflowDecl?.acceptance;
+          if (acceptance && path.basename(dir).startsWith('D1')) {
+            await fs.writeFile(path.join(dir, 'acceptance-checklist.md'), renderAcceptanceChecklist(acceptance), 'utf-8');
+          }
           for (const reviewer of reviewers) {
             if (path.basename(dir).startsWith(reviewer.id.split('.')[0])) {
               await fs.writeFile(path.join(dir, reviewer.guide.docName), renderReviewDoc(reviewer.guide, reviewer.plan(run.merged), sessionNameOf), 'utf-8');

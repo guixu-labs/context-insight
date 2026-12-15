@@ -209,6 +209,26 @@ function judgedRuns(plan: CandidateReviewPlan, findings: ReviewFinding[]): Judge
   return out.sort((a, b) => (a.cand?.index ?? Number.MAX_SAFE_INTEGER) - (b.cand?.index ?? Number.MAX_SAFE_INTEGER));
 }
 
+/** 检查脚本（命令里运行的程序）与数据文件（用例集等）的区分：只有脚本是检查本身 */
+const SCRIPT_FILE_RE = /\.(py|sh|bash|js|mjs|ts)$/i;
+
+/**
+ * 两次验证运行的是不是同一个检查。命令里出现的文件完全相同，或者满足：检查脚本有相同的，
+ * 并且用例集等数据文件相同、或其中一边没有带数据文件——「先生成再用脚本检查」这样的组合命令
+ * 里夹着别的脚本和中间文件，之后单独重跑那个检查脚本，仍然是同一个检查
+ */
+function sameCheck(a: JudgedRun, b: JudgedRun): boolean {
+  const filesOf = (r: JudgedRun): string[] => (r.cand?.check ?? '').split(' ').filter(Boolean);
+  const fa = filesOf(a);
+  const fb = filesOf(b);
+  if (fa.length === 0 || fb.length === 0) return false;
+  if (fa.join(' ') === fb.join(' ')) return true;
+  const scripts = (f: string[]) => f.filter(x => SCRIPT_FILE_RE.test(x));
+  const data = (f: string[]) => f.filter(x => !SCRIPT_FILE_RE.test(x));
+  if (!scripts(fa).some(x => scripts(fb).includes(x))) return false;
+  return data(fa).length === 0 || data(fb).length === 0 || data(fa).join(' ') === data(fb).join(' ');
+}
+
 function settleTestResults(
   def: ScoreItemSchema,
   plan: CandidateReviewPlan,
@@ -226,20 +246,16 @@ function settleTestResults(
   // 不算没通过，也不作为通过的依据
   const errored = runs.filter(r => r.result === 'error');
   const ran = runs.filter(r => r.result !== 'error');
-  // 某次没通过的用例随后被单独重跑并通过：候选都取自最后一次修改代码之后，两次运行之间代码没有变，
-  // 这一次没通过复现不出来，不能确认是代码的问题——只提示，不扣分
-  const rechecked = ran.filter(r => (r.result === 'failed' || r.result === 'partial')
-    && ran.some(p => p.result === 'passed' && p.recheckOf === r.cand?.index && (p.cand?.index ?? 0) > (r.cand?.index ?? 0)));
   // 改完代码之后的验证针对的是同一份代码：其中任何一次没通过，都是这份代码还存在的问题，
   // 不能因为之后另跑的一项验证通过了就算通过。同一个检查后来又通过了的除外——命令写法略有不同
   // （补了参数、换了路径）但运行的是同一个脚本或用例集的，算同一个检查，以最近一次为准
-  const checkKey = (r: JudgedRun): string => r.cand?.check || `#${r.cand?.index ?? ''}`;
-  const lastPassed = new Map<string, number>();
-  for (const r of ran) {
-    if (r.result === 'passed') lastPassed.set(checkKey(r), r.cand?.index ?? 0);
-  }
-  const superseded = ran.filter(r => (r.result === 'failed' || r.result === 'partial') && !rechecked.includes(r)
-    && lastPassed.has(checkKey(r)) && (lastPassed.get(checkKey(r)) ?? -1) > (r.cand?.index ?? 0));
+  const superseded = ran.filter(r => (r.result === 'failed' || r.result === 'partial')
+    && ran.some(p => p.result === 'passed' && (p.cand?.index ?? 0) > (r.cand?.index ?? 0) && sameCheck(r, p)));
+  // 某次没通过的用例随后被单独重跑并通过：候选都取自最后一次修改代码之后，两次运行之间代码没有变，
+  // 这一次没通过复现不出来，不能确认是代码的问题——只提示，不扣分
+  // 同一个检查后来通过了的按上面处理（说明更准确）；其余没通过的，再看没通过的用例是不是随后被单独重跑并通过
+  const rechecked = ran.filter(r => (r.result === 'failed' || r.result === 'partial') && !superseded.includes(r)
+    && ran.some(p => p.result === 'passed' && p.recheckOf === r.cand?.index && (p.cand?.index ?? 0) > (r.cand?.index ?? 0)));
   const known = ran.filter(r => r.result !== 'unknown' && !superseded.includes(r) && !rechecked.includes(r));
   const evidence: Evidence[] = runs.map(r => {
     const located = locate(r.cand, { turn: null });

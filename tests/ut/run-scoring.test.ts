@@ -580,9 +580,14 @@ describe('run 评分卡：Mate Agent 评审', () => {
   it('材料：每个维度目录里是发起会话物料 + 指向其余会话目录的入口（带清单）；提示词用评审说明并列出本轮子项', async () => {
     await runScorecardWithMate(RUN_ID, fakePrisma as never, 'claude', { store: memStore });
     const prompts = spawnMock.mock.calls.map(c => String(c[1][1]));
-    expect(prompts.length).toBe(BUILTIN_LLM_DIMS);
-    expect(prompts.some(p => p.includes('Run 评分评审员'))).toBe(true);
-    expect(prompts.every(p => p.includes('这次运行共 6 个会话'))).toBe(true);
+    // 假评审员每个维度都没给全子项：每个维度先评一次，再各补评一次（补评指令点名缺的子项）
+    expect(new Set(prompts.map(p => /只评审 (D\d)/.exec(p)?.[1])).size).toBe(BUILTIN_LLM_DIMS);
+    expect(prompts.length).toBe(BUILTIN_LLM_DIMS * 2);
+    expect(prompts.filter(p => p.includes('没有给出这些子项的结论')).length).toBe(BUILTIN_LLM_DIMS);
+    // 这个样例运行没有程序整理出的验收条件：不生成验收清单文件
+    expect(materialSeen.every(m => !m.files.includes('acceptance-checklist.md'))).toBe(true);
+    const { renderAcceptanceChecklist } = await import('../../src/lib/scoring/core/run-mate');
+    expect(renderAcceptanceChecklist('- 每个用例精度通过\n* 包能安装')).toBe('# 验收条件（程序从派发给各任务的任务说明里整理，共 2 条）\n\n1. 每个用例精度通过\n2. 包能安装\n');
     expect(prompts.some(p => p.includes('D3.correctness') || p.includes('正确性'))).toBe(true);
     for (const { files, index } of materialSeen) {
       expect(files).toContain('turns.jsonl');

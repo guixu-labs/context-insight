@@ -100,11 +100,49 @@ describe('测试结果：没通过、没跑成、重跑通过', () => {
     expect(r.note).toContain('另有 1 次验证没通过的用例随后单独重跑通过，只提示、不扣分');
   });
 
+  it('同一个检查后来通过的，按「同一检查后来已通过」说明，不按重跑通过处理', () => {
+    const calls = [
+      tc(0, 1, 'Write', { file_path: '/w/a.cpp', content: 'x' }),
+      tc(1, 2, 'Bash', { command: 'python3 check_a.py --run 1' }, GATE),
+      tc(2, 3, 'Bash', { command: 'python3 check_a.py --run 2' }, 'total=31 pass=31 fail=0 skip=0\nGATE: PASS'),
+    ];
+    const plan = scorer.plan(input(calls));
+    const r = scorer.settle(def, plan, [finding(1, 'failed'), finding(2, 'passed', { recheckOf: 1 })], c => ({ turnIndex: c?.turnIndex ?? null }));
+    expect(r).toMatchObject({ status: 'ok', score: 1 });
+    expect(r.evidence[0].impact).toBeUndefined();
+    expect(r.evidence[0].label).toBe('第 1 条：failed（同一检查后来已通过）');
+    expect(r.note ?? '').not.toContain('重跑通过');
+  });
+
+  it('组合命令里夹着别的脚本和中间文件，之后单独重跑其中的检查脚本并通过：算同一个检查', () => {
+    const calls = [
+      tc(0, 1, 'Write', { file_path: '/w/a.cpp', content: 'x' }),
+      tc(1, 2, 'Bash', { command: 'python3 gen.py -o out.csv && python3 check_bin.py out.csv --require' }, 'FAIL: 3 bins missing'),
+      tc(2, 3, 'Bash', { command: 'python3 check_bin.py out.csv --require' }, 'PASS'),
+    ];
+    const plan = scorer.plan(input(calls));
+    const r = scorer.settle(def, plan, [finding(1, 'failed'), finding(2, 'passed')], c => ({ turnIndex: c?.turnIndex ?? null }));
+    expect(r).toMatchObject({ status: 'ok', score: 1 });
+    expect(r.evidence[0].label).toBe('第 1 条：failed（同一检查后来已通过）');
+  });
+
+  it('同一个脚本换了用例集：不是同一个检查，之前没通过的仍然算数', () => {
+    const calls = [
+      tc(0, 1, 'Write', { file_path: '/w/a.cpp', content: 'x' }),
+      tc(1, 2, 'Bash', { command: 'python3 run_tests.py suite_a.csv' }, 'FAIL'),
+      tc(2, 3, 'Bash', { command: 'python3 run_tests.py suite_b.csv' }, 'PASS'),
+    ];
+    const plan = scorer.plan(input(calls));
+    const r = scorer.settle(def, plan, [finding(1, 'failed'), finding(2, 'passed')], c => ({ turnIndex: c?.turnIndex ?? null }));
+    expect(r).toMatchObject({ status: 'ok', score: 0 });
+    expect(r.evidence[0].impact).toBe('bad');
+  });
+
   it('重跑通过的只是其中一次，另有没通过的验证没有重跑：仍按没通过的算', () => {
-    const r = settle([finding(1, 'failed'), finding(2, 'passed', { recheckOf: 1 }), finding(3, 'failed')]);
+    const r = settle([finding(1, 'failed'), finding(2, 'failed'), finding(3, 'passed', { recheckOf: 1 })]);
     expect(r).toMatchObject({ status: 'ok', score: 0 });
     expect(r.evidence[0].impact).toBe('suspect');
-    expect(r.evidence[2].impact).toBe('bad');
+    expect(r.evidence[1].impact).toBe('bad');
   });
 
   it('重跑指向的是后面的候选：不生效', () => {
