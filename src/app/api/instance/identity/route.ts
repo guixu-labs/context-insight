@@ -14,7 +14,7 @@ import { withRouteLog } from '@/lib/api-route';
 import { readInstanceIdentity } from '@/lib/instance-identity';
 
 export const GET = withRouteLog('instance/identity', async () => {
-  const res = NextResponse.json({ ...readInstanceIdentity(), dshWorkflowBundle: true });
+  const res = NextResponse.json(readInstanceIdentity());
   res.headers.set('Cache-Control', 'no-store');
   return res;
 });
