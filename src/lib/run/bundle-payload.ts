@@ -23,6 +23,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { bundleSessionId } from '@/lib/ingest/dsh-bridge/native/source';
 import { resolveSource } from '@/lib/ingest/adapters/registry';
 
 /** 会话目录后缀（lake 双记录布局的捕获位标记） */
@@ -76,6 +77,7 @@ export function findSessionPayload(dir: string, sid: string): BundlePayloadFile 
 /** 正文文件 → 源类型：缺省声明 + registry 内容纠偏（格式轴单点）。
  *  探测本身异常（不可读/损坏文件）时回落缺省声明，交给适配器给出具体报错。 */
 export function resolvePayloadSource(file: BundlePayloadFile): string {
+  if (bundleSessionId(file.path)) return 'dsh-native';
   try {
     return resolveSource(DEFAULT_SOURCE_TYPE, file.path).sourceType;
   } catch {

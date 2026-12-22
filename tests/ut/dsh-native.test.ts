@@ -10,6 +10,9 @@
 // 两种磁盘布局同构、注册表嗅探、与 normalize/turn-split/bridge 的端到端建桥。
 
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import { resolveSessionPayload } from '@/lib/run/bundle-payload';
 import { describe, expect, it, beforeAll } from 'vitest';
 import {
   convertDshSession,
@@ -237,5 +240,36 @@ describe('DSH 路径识别（JSONL tab 自动分流用）', () => {
   it('不是 DSH 的路径 / 不存在的路径判定为 false', () => {
     expect(isDshSessionPath(path.join(DATA, 'no-such-dir'))).toBe(false);
     expect(isDshSessionPath(path.resolve(__dirname, 'dsh-native.test.ts'))).toBe(false);
+  });
+});
+
+describe('WFC DSH workflow bundle', () => {
+  it('resolves a validated native unit and reads only its linked children', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'wfc-dsh-'));
+    try {
+      const dir = path.join(base, SID + '.native');
+      const file = path.join(dir, SID + '.jsonl');
+      const meta = path.join(dir, SID + '.meta.json');
+      const child = path.join(dir, 'subagents', CHILD + '.jsonl');
+      fs.mkdirSync(path.dirname(child), { recursive: true });
+      fs.copyFileSync(path.join(EXPORT_ROOT, SID, 'session.v4.jsonl'), file);
+      fs.copyFileSync(path.join(EXPORT_ROOT, SID, 'subagents', CHILD, 'session.v4.jsonl'), child);
+      const declare = (sid: string) => fs.writeFileSync(meta, JSON.stringify({
+        x_context_bay: { schema: 'cc-session-meta', version: 1, data: { sid, framework: 'dsh' } },
+      }));
+      expect(resolveSessionPayload(dir, SID)?.sourceType).not.toBe('dsh-native');
+      declare('other');
+      expect(readSession(file, SID)).toEqual([]);
+      declare(SID);
+      expect(resolveSessionPayload(dir, SID)?.sourceType).toBe('dsh-native');
+      expect(readSession(file, SID)).toHaveLength(4);
+      expect(readSubagentInteractions(file, SID)[0]?.subagent_session_id).toBe(CHILD);
+      fs.writeFileSync(child, fs.readFileSync(child, 'utf8').replace(SID, 'unrelated'));
+      expect(readSubagentInteractions(file, SID)).toEqual([]);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(SID, 'different'));
+      expect(resolveSessionPayload(dir, SID)?.sourceType).not.toBe('dsh-native');
+    } finally {
+      fs.rmSync(base, {recursive: true, force: true});
+    }
   });
 });
