@@ -128,9 +128,32 @@ function decodeRef(ref: SessionFileRef): DecodedSession | null {
   }
 }
 
-// 按会话 id 定位日志文件（listSessions 单会话版）：目录走快路径 + 递归
-// 兜底，文件形态只认 DSH 固定代际名。原生会话对位发现（native-counterpart）
-// 与适配器共用同一推导
+export function bundleSessionId(file: string): string | null {
+  const sid = path.basename(file, '.jsonl');
+  const dir = path.dirname(file);
+  if (!/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(sid) ||
+      path.basename(file) !== sid + '.jsonl' || path.basename(dir) !== sid + '.native') return null;
+  try {
+    const meta = path.join(dir, sid + '.meta.json');
+    const stat = fs.lstatSync(meta);
+    if (!stat.isFile() || stat.size > 65536 || !fs.lstatSync(file).isFile()) return null;
+    const box = JSON.parse(fs.readFileSync(meta, 'utf8'))?.x_context_bay;
+    if (box?.schema !== 'cc-session-meta' || box.version !== 1 ||
+        box.data?.framework !== 'dsh' || box.data.sid !== sid) return null;
+    return decodeDshLogFile(file).header.id === sid ? sid : null;
+  } catch {
+    return null;
+  }
+}
+
+function bundleChildren(file: string): SessionFileRef[] {
+  const dir = path.join(path.dirname(file), 'subagents');
+  if (!fs.existsSync(dir) || !fs.lstatSync(dir).isDirectory()) return [];
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.jsonl'))
+    .map(entry => ({ filePath: path.join(dir, entry.name), sessionId: path.basename(entry.name, '.jsonl') }));
+}
+
 export function resolveSessionFile(dbPath: string, sessionId: string): string | null {
   let stat: fs.Stats;
   try {
@@ -138,7 +161,9 @@ export function resolveSessionFile(dbPath: string, sessionId: string): string | 
   } catch {
     return null;
   }
-  if (stat.isFile()) return isDshSessionLogName(path.basename(dbPath)) ? dbPath : null;
+  if (stat.isFile()) {
+    return isDshSessionLogName(path.basename(dbPath)) || bundleSessionId(dbPath) === sessionId ? dbPath : null;
+  }
   if (!stat.isDirectory()) return null;
 
   // 快路径：<dbPath>/<sid>/session.v4.jsonl[.zstd]
@@ -244,12 +269,15 @@ function discoverSubagentSessions(dbPath: string, sessionId: string): DecodedSes
   // 都在该目录内。避免对 sessions 根做全量解码（O(N) → O(同 cwd 会话数)）。
   const parentFile = resolveSessionFile(dbPath, sessionId);
   const scanRoot = parentFile ? path.dirname(path.dirname(parentFile)) : dbPath;
-  const refs = fs.existsSync(scanRoot) ? collectSessionFiles(scanRoot) : sessionFilesFromInput(dbPath);
+  const bundled = parentFile && !isDshSessionLogName(path.basename(parentFile));
+  const refs = bundled ? bundleChildren(parentFile)
+    : fs.existsSync(scanRoot) ? collectSessionFiles(scanRoot) : sessionFilesFromInput(dbPath);
 
   const all: DecodedSession[] = [];
   for (const ref of refs) {
     const decoded = decodeRef(ref);
-    if (decoded) all.push(decoded);
+    if (decoded && (!bundled || (decoded.header.id === ref.sessionId &&
+        decoded.header.origin === 'subagent' && decoded.header.id !== sessionId))) all.push(decoded);
   }
 
   const childrenByParent = new Map<string, DecodedSession[]>();
