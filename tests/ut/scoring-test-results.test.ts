@@ -78,14 +78,23 @@ describe('测试结果：没通过、没跑成、重跑通过', () => {
     expect(r.formula).toContain('1 条没有跑成');
   });
 
-  it('没通过、之后没有重跑也没有同一个检查通过：仍然是 0 分', () => {
+  it('读得出个数：按通过的比例计，判成没通过还是只通过一部分都一样', () => {
     const r = settle([finding(1, 'failed', { passed: 30, failed: 1 }), finding(3, 'passed')]);
-    expect(r).toMatchObject({ status: 'ok', score: 0, verdict: 'failed', value: '有验证没有通过（30 个通过 / 1 个失败）' });
+    expect(r).toMatchObject({ status: 'ok', score: 0.97, verdict: 'failed', value: '有验证没有全部通过（30 个通过 / 1 个失败）' });
+    expect(r.formula).toContain('按通过的比例计');
     expect(r.evidence[0].impact).toBe('bad');
+    expect(settle([finding(1, 'partial', { passed: 30, failed: 1 })])).toMatchObject({ score: 0.97, verdict: 'partial' });
+    // 多条都没全部通过：取通过比例最低的那条
+    expect(settle([finding(1, 'failed', { passed: 30, failed: 1 }), finding(3, 'failed', { passed: 1, failed: 1 })]))
+      .toMatchObject({ score: 0.5, value: '有验证没有全部通过（1 个通过 / 1 个失败）' });
   });
 
-  it('判定跟程序算出的结果走：只通过一部分的是 partial，都通过的是 passed', () => {
-    expect(settle([finding(1, 'partial', { passed: 30, failed: 1 })])).toMatchObject({ score: 0.97, verdict: 'partial', value: '部分通过（30 个通过 / 1 个失败）' });
+  it('读不出个数：评审模型判为没通过的按 0 分，判为只通过一部分的按一半计', () => {
+    expect(settle([finding(1, 'failed'), finding(3, 'passed')])).toMatchObject({ score: 0, verdict: 'failed', value: '有验证没有通过' });
+    expect(settle([finding(1, 'partial')])).toMatchObject({ score: 0.5, verdict: 'partial', value: '部分通过（按一半计）' });
+  });
+
+  it('判定跟程序算出的结果走：都通过的是 passed', () => {
     expect(settle([finding(2, 'passed')])).toMatchObject({ score: 1, verdict: 'passed' });
   });
 

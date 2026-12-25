@@ -14,6 +14,8 @@
 //   命令挑出来，交给评审模型逐条判断，再由程序按「改完代码后的验证结果」换算成分数。
 // 评审模型区分三种情况：没通过（检查本身给出了不通过的结论）、没跑成（命令或运行环境的原因没有执行到检查）、
 // 没通过的用例随后单独重跑通过。只有没通过扣分；后两种不能确认是代码的问题，只提示。
+// 没通过的验证怎么扣分：程序读得出通过和没通过的个数时，按通过的比例计（没通过的用例占多少就扣多少）；
+// 读不出个数时，评审模型判为没通过的按 0 分，判为只通过一部分的按一半计。
 // 只看最后一次修改代码之后的命令：在那之前跑的测试不能说明改完以后的情况。
 // 读回的验证记录（命令只是查看文件、日志，输出里有测试结论）：工作流在后台跑完测试、agent 只读回结果时，
 // 运行验证的那条命令不在会话里，能看到的只有读回。记录可能是修改代码之前留下的，所以只有程序核对过
@@ -290,21 +292,29 @@ function settleTestResults(
   let score: number;
   let value: string;
   let basis: string;
+  // 读得出个数：每条验证自己的通过比例里取最低的
+  const ratio = (r: JudgedRun): number | null => (r.passed !== undefined && r.failed !== undefined && r.passed + r.failed > 0
+    ? r.passed / (r.passed + r.failed)
+    : null);
+  const worst = [...failed].sort((x, y) => (ratio(x) ?? -1) - (ratio(y) ?? -1))[0];
   if (failed.length === 0) {
     const counted = known.find(r => counts(r));
     score = 1;
     value = counted ? `全部通过（${counts(counted)}）` : '全部通过';
     basis = '都通过了';
+  } else if (ratio(worst) !== null) {
+    score = ratio(worst)!;
+    value = `有验证没有全部通过（${counts(worst)}）`;
+    basis = `其中 ${failed.length} 次有用例没通过，按通过的比例计`;
   } else if (failed.some(r => r.result === 'failed')) {
     score = 0;
-    const worst = failed.find(r => r.result === 'failed')!;
-    value = counts(worst) ? `有验证没有通过（${counts(worst)}）` : '有验证没有通过';
-    basis = `其中 ${failed.length} 次没有通过`;
+    value = '有验证没有通过';
+    basis = `其中 ${failed.length} 次没有通过（输出里读不出通过和没通过的个数）`;
   } else {
-    // 只有部分通过的：按通过的比例计，没有数量时按一半计
-    score = Math.min(...failed.map(r => (r.passed !== undefined && r.passed + (r.failed ?? 0) > 0 ? r.passed / (r.passed + (r.failed ?? 0)) : 0.5)));
-    value = `部分通过（${counts(failed[0]) || '按一半计'}）`;
-    basis = `其中 ${failed.length} 次只通过了一部分`;
+    // 评审模型判为只通过了一部分、输出里读不出个数的：按一半计
+    score = 0.5;
+    value = '部分通过（按一半计）';
+    basis = `其中 ${failed.length} 次只通过了一部分（输出里读不出通过和没通过的个数）`;
   }
   return okResult(def, {
     value,
