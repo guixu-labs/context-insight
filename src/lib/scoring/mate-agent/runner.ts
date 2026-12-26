@@ -311,7 +311,8 @@ export async function runMateAgentDimension(
         .filter(e => typeof e?.note === 'string' && e.note.trim())
         .map(e => e?.index)
         .filter((v): v is number => typeof v === 'number'));
-      if (covered.size < total) missing.push(`${id} 的 ${total - covered.size} 条候选`);
+      // 一条结论都没给的才算没评：评审员对「不是在验证」的候选不逐条写结论是正常的
+      if (covered.size === 0) missing.push(`${id} 的 ${total} 条候选`);
     }
     return missing;
   };

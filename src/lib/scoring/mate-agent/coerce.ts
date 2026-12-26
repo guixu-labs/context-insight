@@ -62,8 +62,10 @@ const IMPACT_OF: Record<string, 'good' | 'bad'> = {
   bad: 'bad', 减: 'bad', 扣: 'bad', 扣分: 'bad', 问题: 'bad', 缺点: 'bad', con: 'bad', minus: 'bad',
 };
 
-function dataPresent(a: MateAgentItem | undefined): boolean {
+function dataPresent(a: MateAgentItem | undefined, def?: ScoreItemSchema): boolean {
   if (!a) return false;
+  // 按问题定分的子项：评审员只列问题、不给分数，输出了这一项就算给了结论
+  if (def?.problemScored) return true;
   if (typeof a.score === 'number') return true;
   if (typeof a.value === 'number' || (typeof a.value === 'string' && a.value.length > 0)) return true;
   if (typeof a.verdict === 'string' && a.verdict.length > 0 && !NA_MARKERS.has(a.verdict.toLowerCase())) return true;
@@ -73,7 +75,7 @@ function dataPresent(a: MateAgentItem | undefined): boolean {
 /** 把单个 mate 判卷 item 转成 SubItemResult（判不了返回 not-applicable，naKind 源头盖章） */
 function coerceLlmItem(def: ScoreItemSchema, a: MateAgentItem | undefined): SubItemResult {
   const explicitNa = a?.verdict != null && typeof a.verdict === 'string' && NA_MARKERS.has(a.verdict.toLowerCase());
-  if (!a || !dataPresent(a)) {
+  if (!a || !dataPresent(a, def)) {
     // 三态：mate 没输出 = gap（评审缺口，折覆盖度）；明确判 na（verdict 命中
     // 词表，无 note 也是）或带不适用说明 = absent（评过的不适用结论，不折）
     const absent = explicitNa || (a?.note != null && a.note.length > 0);
@@ -85,19 +87,48 @@ function coerceLlmItem(def: ScoreItemSchema, a: MateAgentItem | undefined): SubI
     return { itemId: def.id, label: def.name, status: 'not-applicable', evidence: [], naKind: 'gap', note: `score ${a.score} 超出常规标度（>10），弃用` };
   }
   const rawVerdict = typeof a.verdict === 'string' && a.verdict ? a.verdict : undefined;
+  const evidence: SubItemResult['evidence'] = (a.evidence ?? [])
+    .map(e => ({ turnIndex: typeof e.turn === 'number' ? e.turn : null, member: e.session || undefined, label: e.note ?? '', impact: IMPACT_OF[e.impact ?? ''] }))
+    .filter(e => e.label.length > 0);
+  // 按问题定分的子项：分数只看评审列出的「留下的问题」的条数和轻重，评审自己给的分数不采用
+  const problem = def.problemScored && !explicitNa ? scoreByProblems(evidence, (a.evidence ?? []).map(e => e.severity)) : null;
   return {
     itemId: def.id,
     label: def.name,
     status: explicitNa ? 'not-applicable' : 'ok',
     naKind: explicitNa ? 'absent' : undefined,
     verdict: rawVerdict ? (VERDICT_ALIASES[rawVerdict] ?? rawVerdict) : undefined,
-    score,
-    value: a.value ?? undefined,
+    score: problem?.score ?? score,
+    value: problem ? problem.value : a.value ?? undefined,
+    formula: problem?.formula,
     note: a.note || undefined,
-    evidence: (a.evidence ?? [])
-      .map(e => ({ turnIndex: typeof e.turn === 'number' ? e.turn : null, member: e.session || undefined, label: e.note ?? '', impact: IMPACT_OF[e.impact ?? ''] }))
-      .filter(e => e.label.length > 0),
+    evidence: problem ? problem.evidence : evidence,
   };
+}
+
+/**
+ * 按评审列出的问题定分：没有问题 1；1 处轻微 0.8；1 处影响功能或交付，或 2 处及以上轻微 0.6；
+ * 2 处及以上影响功能或交付 0.2（正确性在这一档时总分的上限按维度的兜底规则来）。没标轻重的按轻微计。
+ */
+export function scoreByProblems(evidence: NonNullable<SubItemResult['evidence']>, severities: unknown[]): { score: number; value: string; formula: string; evidence: NonNullable<SubItemResult['evidence']> } {
+  let major = 0;
+  let minor = 0;
+  const marked = evidence.map((e, i) => {
+    if (e.impact !== 'bad') return e;
+    const isMajor = severities[i] === 'major';
+    if (isMajor) major++; else minor++;
+    return { ...e, label: `${isMajor ? '【影响功能或交付】' : '【轻微】'}${e.label}` };
+  });
+  const kinds = [major > 0 ? `${major} 处影响功能或交付` : '', minor > 0 ? `${minor} 处轻微` : ''].filter(Boolean).join('、');
+  let score: number;
+  if (major >= 2) score = 0.2;
+  else if (major === 1 || minor >= 2) score = 0.6;
+  else if (minor === 1) score = 0.8;
+  else score = 1;
+  const formula = major + minor === 0
+    ? '评审没有列出最终交付里留下的已确认问题 → 得分 100 分'
+    : `最终交付里留下 ${major + minor} 处已确认的问题（${kinds}）→ 得分 ${Math.round(score * 100)} 分`;
+  return { score, value: major + minor === 0 ? '没有留下已确认的问题' : `留下 ${major + minor} 处问题（${kinds}）`, formula, evidence: marked };
 }
 
 /**

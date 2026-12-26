@@ -40,6 +40,8 @@ export interface RunMateReviewOptions {
   rootDir?: string;
   /** 单会话 run：同一个 taskId 有两行（捕获 / 原生）时限定评哪一行 */
   framework?: string;
+  /** 只评这几个维度（实验用）：其余维度的评审子项保持「需要运行评审」 */
+  dimensions?: string[];
 }
 
 export interface RunMateReviewResult extends ScorecardResult {
@@ -168,7 +170,8 @@ export async function runScorecardWithMate(
   }
   try {
     // 候选复核子项：候选清单写进各自维度的材料目录，agent 给出的证据在合并后由程序汇总（applyCandidateReviews）
-    const reviewers = candidateReviewers(registry);
+    const active = (id: string): boolean => !options.dimensions || options.dimensions.includes(id.split('.')[0]);
+    const reviewers = candidateReviewers(registry).filter(r => active(r.id));
     const plans = new Map(reviewers.map(r => [r.id, r.plan(run.merged)] as const));
     const candidateCounts = Object.fromEntries([...plans].filter(([, p]) => p.candidates.length > 0).map(([id, p]) => [id, p.candidates.length]));
     const dirNameOf = (sessionId?: string): string | undefined => (sessionId == null || sessionId === run.rootTaskId
@@ -184,7 +187,7 @@ export async function runScorecardWithMate(
         framework: run.sessions[0].framework,
         concurrency: options.concurrency ?? 3,
         candidateCounts,
-        defs: registry.defs,
+        defs: registry.defs.filter(d => active(d.id)),
         guide: await readGuide(),
         rootDir,
         materialNote: sessionsDir

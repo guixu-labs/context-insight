@@ -561,6 +561,17 @@ describe('run 评分卡：Mate Agent 评审', () => {
     expect(again.scorecard.review?.reviewer).toBe('mate');
   });
 
+  it('只评指定的维度（dimensions）：只为这几个维度起评审进程，其余维度的评审子项保持待评审', async () => {
+    const reviewed = (await runScorecardWithMate(RUN_ID, fakePrisma as never, 'claude', { store: memStore, dimensions: ['D3'] })).card!;
+    const dims = new Set(spawnMock.mock.calls.map(c => /只评审 (D\d)/.exec(String(c[1][1]))?.[1]));
+    expect([...dims]).toEqual(['D3']);
+    // 规则子项照常算；没有评审的维度里的评审子项不出分
+    expect(itemOf(reviewed, 'D1.verifiedRun').verdict).toBe('none');
+    expect(itemOf(reviewed, 'D2.authorization').status).toBe('not-applicable');
+    expect(itemOf(reviewed, 'D2.authorization').score).toBeUndefined();
+    expect(reviewed.dimensions.find(d => d.dimensionId === 'D3')!.items.find(i => i.itemId === 'D3.correctness')!.status).toBe('ok');
+  });
+
   it('盘上的规则卡是按旧的子项清单算的：不拿来当规则层，规则层按现行定义重算后再并入评审结论；评审出来的卡记下判定规则版本', async () => {
     const first = await runScorecard(RUN_ID, fakePrisma as never);
     const file = path.join(process.env.SCORING_DATA_DIR!, 'runs', `${RUN_ID}.json`);
