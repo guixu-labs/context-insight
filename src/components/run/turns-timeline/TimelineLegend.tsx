@@ -23,6 +23,9 @@ import type { SwimLegendItem } from "@/lib/swimlane-model";
 /** 图例条目之间的横向间隔（与条目区的 gap-x-1 一致），量一行要多少宽度时用 */
 const ITEM_GAP = 4;
 
+/** 分隔线（data-legend-divider）的 mx-1 左右外边距：offsetWidth 不含 margin，量一行要多少宽度时单独计入 */
+const DIVIDER_MARGIN = 8;
+
 export interface TimelineLegendProps {
   items: SwimLegendItem[];
   /** 当前隐藏的类型 */
@@ -33,14 +36,16 @@ export interface TimelineLegendProps {
 
 export function TimelineLegend({ items, hiddenTypes, onToggle, onToggleAll }: TimelineLegendProps) {
   const itemsRef = useRef<HTMLDivElement>(null);
+  const dividerRef = useRef<HTMLSpanElement>(null);
+  const allRef = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const anyHidden = items.some(item => hiddenTypes.has(item.key));
 
-  // 只在收起状态（条目排成一行）时量：把各个条目的宽度和间隔加起来，超过条目区
-  // 分到的宽度就是一行放不下。不能用条目区自己的内容宽度来量——条目区可以换行，
-  // 换行后内容宽度恒等于容器宽度，量不出「排成一行要多少」。展开后保持上一次的
-  // 结论，收起时重量
+  // 只在收起状态（条目排成一行）时量：把各个条目连同分隔线和「显示全部/隐藏全部」
+  // 的宽度与间隔加起来，超过条目区分到的宽度就是一行放不下。不能用条目区自己的
+  // 内容宽度来量——条目区可以换行，换行后内容宽度恒等于容器宽度，量不出「排成
+  // 一行要多少」。展开后保持上一次的结论，收起时重量
   useLayoutEffect(() => {
     if (expanded) return;
     const el = itemsRef.current;
@@ -52,6 +57,15 @@ export function TimelineLegend({ items, hiddenTypes, onToggle, onToggleAll }: Ti
         needed += chip.offsetWidth;
       });
       needed += Math.max(0, chips.length - 1) * ITEM_GAP;
+      // 一行放得下时，分隔线和「显示全部/隐藏全部」也跟在条目后面占同一行（在
+      // flex-wrap 容器里），要把它们连同两侧 gap 与分隔线 mx-1 一起计入，否则边界
+      // 窗口下条目刚好塞得下、加上这两个控件就折成两行，且此时没有展开钮可纠正。
+      // 这两个控件在收起/展开两种形态下都会渲染，用 ref 量它们的实际宽度（ref 始终
+      // 指向当前渲染的那一份，不因它们在溢出时挪到右端常驻区而失手）。
+      if (chips.length > 0) {
+        needed += (dividerRef.current?.offsetWidth ?? 0) + DIVIDER_MARGIN + ITEM_GAP;
+        needed += (allRef.current?.offsetWidth ?? 0) + ITEM_GAP;
+      }
       setOverflowing(needed > el.clientWidth + 1);
     };
     measure();
@@ -63,6 +77,7 @@ export function TimelineLegend({ items, hiddenTypes, onToggle, onToggleAll }: Ti
 
   const toggleAll = (
     <button
+      ref={allRef}
       type="button"
       data-legend-all
       className="h-5 cursor-pointer rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
@@ -71,7 +86,7 @@ export function TimelineLegend({ items, hiddenTypes, onToggle, onToggleAll }: Ti
       {anyHidden ? "显示全部" : "隐藏全部"}
     </button>
   );
-  const divider = <span className="mx-1 h-3 w-px shrink-0 bg-foreground/[0.1]" aria-hidden />;
+  const divider = <span ref={dividerRef} data-legend-divider className="mx-1 h-3 w-px shrink-0 bg-foreground/[0.1]" aria-hidden />;
 
   return (
     <div

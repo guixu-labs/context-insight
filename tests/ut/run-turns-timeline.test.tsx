@@ -537,4 +537,25 @@ describe('RunTurnsTimeline — ③ 测距、悬停与图例', () => {
       clientWidth.mockRestore();
     }
   });
+
+  it('图例边界窗口：条目一行放得下、但加上分隔线和全部开关就放不下时，也走横向滚动 + 右端常驻', () => {
+    // 边界窗口回归：条目本身（2 × 100px + 间隔 4px = 204px）在 250px 的条目区里
+    // 一行放得下；但分隔线和「显示全部/隐藏全部」也跟在后面占同一行（这里统一打桩
+    // 成 100px），加到一起约 420px 就放不下 → 必须判定溢出、走「横向滚动 + 右端
+    // 常驻」形态，否则分隔线/开关会折到第二行、图例变成两行且没有展开钮可纠正。
+    const proto = HTMLElement.prototype;
+    const offsetWidth = vi.spyOn(proto, 'offsetWidth', 'get').mockReturnValue(100);
+    const clientWidth = vi.spyOn(proto, 'clientWidth', 'get').mockReturnValue(250);
+    try {
+      render();
+      const items = q('[data-legend-items]')!;
+      expect(items.className).toContain('flex-nowrap');
+      expect(items.className).toContain('overflow-x-auto');
+      expect(q('[data-legend-expand]')).toBeTruthy();
+      expect(q('[data-legend-tail]')!.contains(q('[data-legend-all]'))).toBe(true);
+    } finally {
+      offsetWidth.mockRestore();
+      clientWidth.mockRestore();
+    }
+  });
 });
