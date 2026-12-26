@@ -85,6 +85,8 @@ export interface MateAgentRunOptions {
   extraMaterial?: (dir: string) => Promise<void>;
   /** 追加在任务说明后面的材料说明（run：其余会话的子目录在哪、证据怎么指到它们） */
   materialNote?: string;
+  /** 候选复核子项各自有几条候选要评（子项 id → 条数）：评审员哪条候选都没给结论时按没评完处理 */
+  candidateCounts?: Record<string, number>;
 }
 
 /** mate 失败留痕目录（默认用户数据目录；测试可用 MATE_AGENT_LOG_DIR 覆写） */
@@ -109,6 +111,7 @@ export async function writeMateFailureLog(
     `durationMs: ${out.durationMs}`,
     '── raw（截断 64K）──',
     out.raw.slice(0, 65536),
+    ...(out.raw.length > 65536 ? ['── raw 的结尾（最后 16K：评审员的最后几步在这里）──', out.raw.slice(-16384)] : []),
     '── stderr（截断 4K）──',
     out.stderr.slice(0, 4096),
   ].join('\n');
@@ -229,6 +232,11 @@ items 按本轮子项清单（或 GUIDE 里 ${dimensionId} 一节）列出的子
 }
 
 /** 保底重试（最多两次）的追加指令：强化「正文以单独 JSON 结尾」，附上次输出结尾——结论若已得出直接重出 JSON，不重做分析 */
+/** 输出是合法 JSON 但少了本轮要求评的子项时的追加指令：只说缺哪几项，已有结论不必重做 */
+export function completeInstruction(missing: string[]): string {
+  return `\n\n—— 本次是重试：上一次运行的回复是合法的，但没有给出这些子项的结论：${missing.join('、')}。请把这几项评完（材料不足的给 verdict "na" 并在 note 里说明原因），最终输出一个包含本维度全部子项（${missing.join('、')} 及上次已有的各项）的完整 JSON 对象，格式不变。`;
+}
+
 export function retryInstruction(prevRaw: string): string {
   const tail = prevRaw.trim() ? `\n\n上一次回复的结尾（结论若已得出，直接按它重出 JSON，不必重做分析）：\n${prevRaw.trim().slice(-4096)}` : '';
   return `\n\n—— 本次是重试：上一次运行的回复无法解析出 JSON 对象。完成评审后，回复正文必须以一个单独的 JSON 对象结尾——不要代码块围栏、不要在 JSON 前后加任何文字。${tail}`;
@@ -279,22 +287,45 @@ export async function runMateAgentDimension(
   try {
   if (opts.extraMaterial) await opts.extraMaterial(dir);
   const guide = opts.guide ?? await readGuide();
-  const timeoutMs = opts.timeoutMs ?? 900000;
+  // 大运行（上百个会话）的自主性维度要逐条看很多会话，15 分钟不够：按 30 分钟
+  const timeoutMs = opts.timeoutMs ?? 1800000;
   const basePrompt = () => buildDimensionPrompt(guide, dimensionId, dimensionLabel(opts.defs, dimensionId), dir, dynamicItemsSection(items), opts.materialNote ? `\n\n${opts.materialNote}` : '');
   const opencodeFlags = opts.tool === 'opencode' ? probeOpenCodeRun().flags : null;
   const attempt = (suffix: string): Promise<RunOutcome> =>
     runMateProcess(mateSpawnSpec(opts.tool, basePrompt() + suffix, dir, opencodeFlags, resolveMateModel()), opts.tool, timeoutMs);
   const hasItems = (o: RunOutcome) =>
     o.parsed != null && typeof o.parsed === 'object' && Array.isArray((o.parsed as { items?: unknown }).items);
+  // 本轮要求评的子项里，输出没有给出的（不适用也要给结论，省略等于没评）
+  const missingOf = (o: RunOutcome): string[] => {
+    const got = o.parsed != null && typeof o.parsed === 'object' && Array.isArray((o.parsed as { items?: unknown }).items)
+      ? new Set(((o.parsed as { items: Array<{ itemId?: unknown }> }).items).map(i => i?.itemId).filter((v): v is string => typeof v === 'string'))
+      : new Set<string>();
+    const missing = items.map(i => i.id).filter(id => !got.has(id));
+    // 候选复核子项：按证据里带结论的候选编号数，没给结论的候选也算没评
+    const list = o.parsed != null && typeof o.parsed === 'object' && Array.isArray((o.parsed as { items?: unknown }).items)
+      ? (o.parsed as { items: Array<{ itemId?: unknown; evidence?: Array<{ index?: unknown; note?: unknown }> }> }).items
+      : [];
+    for (const [id, total] of Object.entries(opts.candidateCounts ?? {})) {
+      if (!id.startsWith(`${dimensionId}.`)) continue;
+      const covered = new Set((list.find(i => i?.itemId === id)?.evidence ?? [])
+        .filter(e => typeof e?.note === 'string' && e.note.trim())
+        .map(e => e?.index)
+        .filter((v): v is number => typeof v === 'number'));
+      // 一条结论都没给的才算没评：评审员对「不是在验证」的候选不逐条写结论是正常的
+      if (covered.size === 0) missing.push(`${id} 的 ${total} 条候选`);
+    }
+    return missing;
+  };
+  const complete = (o: RunOutcome): boolean => hasItems(o) && (items.length === 0 || missingOf(o).length === 0);
 
   const first = await attempt('');
   let out = first;
   let durationMs = first.durationMs;
   let retried = false;
   // CLI 连进程都没起起来（不认参数）、或模型服务额度 / 认证出错时重试没有意义：直接以这条失败收场
-  if (!hasItems(out) && !mateNonRetryableReason({ exitCode: first.exitCode, stdout: first.raw, stderr: first.stderr })) {
+  if (!complete(out) && !mateNonRetryableReason({ exitCode: first.exitCode, stdout: first.raw, stderr: first.stderr })) {
     retried = true;
-    const again = await attempt(retryInstruction(out.text || out.raw));
+    const again = await attempt(hasItems(out) ? completeInstruction(missingOf(out)) : retryInstruction(out.text || out.raw));
     durationMs += again.durationMs;
     // 重试成功则采用；仍失败则合并两次输出留痕（两次都看得到）
     out = hasItems(again)
@@ -312,6 +343,10 @@ export async function runMateAgentDimension(
   let parseError = fatal
     ?? out.parseError
     ?? (Array.isArray(parsedItems) ? null : '子项 items 缺失或非数组');
+  const missing = parseError ? [] : missingOf(out);
+  if (missing.length > 0) {
+    parseError = `有 ${missing.length} 处没有给出结论：${missing.join('；')}`;
+  }
   if (parseError) {
     const log = await writeMateFailureLog(taskId, dimensionId, { ...out, parseError, durationMs });
     if (log && !fatal) parseError = `${parseError}（${retried ? '重试后仍失败，' : ''}原始输出见 ${log}）`;

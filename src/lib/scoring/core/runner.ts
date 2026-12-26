@@ -32,12 +32,12 @@ import { loadRegistry, type Registry } from '../registry';
 
 export const SCORER_VERSION = 'v3.0';
 /** LLM 评审的提示词版本（进缓存键；改提示词时升版） */
-export const LLM_PROMPT_VERSION = 'run-judge-v4';
+export const LLM_PROMPT_VERSION = 'run-judge-v6';
 /**
  * 判定规则的版本，记在卡上。改了规则评分器（证据怎么列、怎么判）时升这一位：按旧版本算的卡
  * 打开时提示重新计算或重新评审（outdatedOf），卡本身不改写。
  */
-export const RULE_ITEM_VERSION = 8;
+export const RULE_ITEM_VERSION = 10;
 const LLM_CONCURRENCY = 3;
 
 export interface RunScorecardOptions {

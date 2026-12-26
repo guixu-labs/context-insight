@@ -59,6 +59,9 @@ export interface ScoreItemSchema {
   /** 评审项里规则自己能定下一部分结果的（候选复核）：评分配置勾掉评审时保留为只按规则出结果的子项，
    *  规则定不下的部分如实写明没有评，不算覆盖度缺口 */
   ruleDecidable?: boolean;
+  /** 按评审列出的问题定分：评审只逐条列出确认的问题并标轻重（evidence 的 impact=bad、severity=major|minor），
+   *  分数由程序按条数算，评审自己给的 score 不采用 */
+  problemScored?: boolean;
   note?: string;
 }
 

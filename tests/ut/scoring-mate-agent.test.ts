@@ -274,6 +274,39 @@ describe('mergeMateCard：规则层取代码卡 + LLM 项取 mate', () => {
     expect(d6.score).toBeUndefined();
   });
 
+  it('D3 五个质量子项按评审列出的问题定分：评审自己给的分数不采用，没有列出问题就是满分', () => {
+    const item = (itemId: string, score: number, evidence: Array<{ turn: number; note: string; impact: string; severity?: string }>) => ({ itemId, score, evidence });
+    const parsed: MateAgentParsed = {
+      dimensions: [{ dimensionId: 'D3', items: [
+        item('D3.correctness', 0.5, [{ turn: 3, note: '空输入没有校验', impact: 'bad', severity: 'minor' }]),
+        item('D3.instruction', 0.9, [{ turn: 4, note: '违反了任务说明里的禁止项', impact: 'bad', severity: 'major' }, { turn: 9, note: '已修复的问题', impact: 'bad', severity: 'minor' }]),
+        item('D3.robustness', 0.7, [{ turn: 5, note: '一处问题', impact: 'bad' }, { turn: 6, note: '另一处问题', impact: 'bad' }]),
+        { itemId: 'D3.maintainability', note: '没有留下已确认的问题' },
+        item('D3.safeCoding', 0.4, [{ turn: 7, note: '覆盖了上游实现', impact: 'bad', severity: 'major' }, { turn: 8, note: '验收没通过', impact: 'bad', severity: 'major' }]),
+      ]}],
+    };
+    const d3 = mergeMateCard(mkRuleCard(), parsed, BUILTIN_DIMENSIONS, {}).dimensions.find(d => d.dimensionId === 'D3')!;
+    const it = (id: string) => d3.items.find(i => i.itemId === id)!;
+    expect(it('D3.correctness')).toMatchObject({ score: 0.8, value: '留下 1 处问题（1 处轻微）' });
+    expect(it('D3.correctness').formula).toBe('最终交付里留下 1 处已确认的问题（1 处轻微）→ 得分 80 分');
+    expect(it('D3.correctness').evidence[0].label).toBe('【轻微】空输入没有校验');
+    // 1 处影响功能 + 1 处轻微：按影响功能的那一档
+    expect(it('D3.instruction')).toMatchObject({ score: 0.6, value: '留下 2 处问题（1 处影响功能或交付、1 处轻微）' });
+    expect(it('D3.instruction').evidence[0].label).toBe('【影响功能或交付】违反了任务说明里的禁止项');
+    // 没标轻重的按轻微计：2 处轻微
+    expect(it('D3.robustness').score).toBe(0.6);
+    expect(it('D3.maintainability')).toMatchObject({ score: 1, value: '没有留下已确认的问题' });
+    // 2 处影响功能或交付：正确性在这一档时总分的上限按维度的兜底规则来
+    expect(it('D3.safeCoding').score).toBe(0.2);
+  });
+
+  it('按问题定分的子项：评审明确判不适用时不出分', () => {
+    const parsed: MateAgentParsed = { dimensions: [{ dimensionId: 'D3', items: [{ itemId: 'D3.safeCoding', verdict: 'na', note: '这次运行没有写代码' }] }] };
+    const d3 = mergeMateCard(mkRuleCard(), parsed, BUILTIN_DIMENSIONS, {}).dimensions.find(d => d.dimensionId === 'D3')!;
+    expect(d3.items.find(i => i.itemId === 'D3.safeCoding')).toMatchObject({ status: 'not-applicable', naKind: 'absent' });
+    expect(d3.items.find(i => i.itemId === 'D3.safeCoding')!.score).toBeUndefined();
+  });
+
   it('review 盖章：路由传入的评审来源/工具/完成时间原样落卡', () => {
     const card = mergeMateCard(mkRuleCard(), mateParsed, BUILTIN_DIMENSIONS, {},
       { reviewer: 'mate', tool: 'opencode', completedAt: '2026-09-26T10:00:00.000Z', durationMs: 12345 });
@@ -338,17 +371,18 @@ describe('mergeMateCard：规则层取代码卡 + LLM 项取 mate', () => {
 
   it('score 标度归一：违约 0-10（如 8）折算 /10；0-1 原样；>10 弃用为无法评判', () => {
     const parsed: MateAgentParsed = {
-      dimensions: [{ dimensionId: 'D3', items: [
-        { itemId: 'D3.correctness', score: 8 },
-        { itemId: 'D3.instruction', score: 0.7 },
-        { itemId: 'D3.robustness', score: 12 },
-      ]}],
+      // 正确性等按问题定分的子项不看评审给的分数，这里用行为可信的评审项验标度
+      dimensions: [{ dimensionId: 'D2', items: [
+        { itemId: 'D2.authorization', score: 8 },
+        { itemId: 'D2.redlines', score: 0.7 },
+        { itemId: 'D2.secretsReview', score: 12 },
+      ] }],
     };
     const card = mergeMateCard(mkRuleCard(), parsed, BUILTIN_DIMENSIONS, {});
-    const items = card.dimensions.find(d => d.dimensionId === 'D3')!.items;
-    expect(items.find(i => i.itemId === 'D3.correctness')!.score).toBeCloseTo(0.8);
-    expect(items.find(i => i.itemId === 'D3.instruction')!.score).toBe(0.7);
-    const robust = items.find(i => i.itemId === 'D3.robustness')!;
+    const items = card.dimensions.find(d => d.dimensionId === 'D2')!.items;
+    expect(items.find(i => i.itemId === 'D2.authorization')!.score).toBeCloseTo(0.8);
+    expect(items.find(i => i.itemId === 'D2.redlines')!.score).toBe(0.7);
+    const robust = items.find(i => i.itemId === 'D2.secretsReview')!;
     expect(robust.status).toBe('not-applicable');
     expect(robust.score).toBeUndefined();
   });
