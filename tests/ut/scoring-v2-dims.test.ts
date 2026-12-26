@@ -797,8 +797,8 @@ describe('D3 / D5 / D6 直算层', () => {
       { index: 2, isTest: true, result: 'passed', why: '运行项目自带的检查脚本：全部检查通过' },
     ]));
     expect(mixed.score).toBe(0.83);
-    expect(mixed.value).toBe('部分通过（10 个通过 / 2 个失败）');
-    expect(mixed.formula).toContain('其中 1 次只通过了一部分');
+    expect(mixed.value).toBe('有验证没有全部通过（10 个通过 / 2 个失败）');
+    expect(mixed.formula).toContain('其中 1 次有用例没通过，按通过的比例计');
     expect(mixed.evidence[0].impact).toBe('bad');
     expect(mixed.evidence[1].impact).toBeUndefined();
 
