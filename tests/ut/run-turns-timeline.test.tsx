@@ -390,6 +390,8 @@ describe('RunTurnsTimeline — ④ 版面：道多的 run 包', () => {
     expect(v.contains(q('[data-lane-label="ses-29"]'))).toBe(true);
     expect(v.contains(q('[data-lane="ses-29"]'))).toBe(true);
     expect(v.className).toContain('overflow-y-auto');
+    // 道再多，图区也只占这一块高度（上限 200px，约 8 道），其余纵向滚动
+    expect(v.style.maxHeight).toBe('200px');
     // 轴行是容器里的吸顶行（与道同一内容宽度——纵向滚动条出现也不错位）
     const axis = q('[data-timeline-axis]')!;
     expect(v.contains(axis)).toBe(true);
@@ -481,5 +483,58 @@ describe('RunTurnsTimeline — ③ 测距、悬停与图例', () => {
     expect(q('[data-bar="sub-b"]')).toBeNull();
     expect(q('[data-bar="root"]')).toBeTruthy();
     expect(qa('[data-lane]').map(l => l.dataset.lane)).toEqual(['root']);
+  });
+
+  it('图例一行放得下时照常排开，没有展开钮', () => {
+    // 两个条目各 40px、间隔 4px，条目区有 500px → 一行放得下
+    const proto = HTMLElement.prototype;
+    const offsetWidth = vi.spyOn(proto, 'offsetWidth', 'get').mockReturnValue(40);
+    const clientWidth = vi.spyOn(proto, 'clientWidth', 'get').mockReturnValue(500);
+    try {
+      render();
+      expect(q('[data-legend-items]')!.className).toContain('flex-wrap');
+      expect(q('[data-legend-expand]')).toBeNull();
+      expect(q('[data-legend-tail]')).toBeNull();
+      // 全部开关跟在条目后面
+      expect(q('[data-legend-items]')!.contains(q('[data-legend-all]'))).toBe(true);
+    } finally {
+      offsetWidth.mockRestore();
+      clientWidth.mockRestore();
+    }
+  });
+
+  it('图例一行放不下：条目区只占一行、右端常驻「显示全部」和展开钮；点开排成多行，再点收起', () => {
+    // happy-dom 没有布局：条目每个 500px、条目区只有 300px 宽 → 排成一行放不下
+    const proto = HTMLElement.prototype;
+    const offsetWidth = vi.spyOn(proto, 'offsetWidth', 'get').mockReturnValue(500);
+    const clientWidth = vi.spyOn(proto, 'clientWidth', 'get').mockReturnValue(300);
+    try {
+      render();
+      const items = q('[data-legend-items]')!;
+      const legend = q('[data-legend]')!;
+      expect(legend.hasAttribute('data-legend-expanded')).toBe(false);
+      expect(items.className).toContain('flex-nowrap');
+      expect(items.className).toContain('overflow-x-auto');
+      const expand = q('[data-legend-expand]')!;
+      expect(expand.getAttribute('aria-expanded')).toBe('false');
+      expect(expand.textContent).toContain('全部 2 类');
+      // 全部开关在右端常驻区里，不随条目横向滚走；照样能用
+      expect(q('[data-legend-tail]')!.contains(q('[data-legend-all]'))).toBe(true);
+      clickAt(q('[data-legend-all]')!, 0);
+      expect(qa('[data-bar]').map(b => b.dataset.bar)).toEqual(['root']);
+      clickAt(q('[data-legend-all]')!, 0);
+      clickAt(expand, 0);
+      expect(legend.hasAttribute('data-legend-expanded')).toBe(true);
+      expect(expand.getAttribute('aria-expanded')).toBe('true');
+      expect(expand.textContent).toContain('收起');
+      expect(items.className).toContain('flex-wrap');
+      expect(items.className).not.toContain('flex-nowrap');
+      clickAt(expand, 0);
+      expect(legend.hasAttribute('data-legend-expanded')).toBe(false);
+      expect(items.className).toContain('flex-nowrap');
+    } finally {
+      offsetWidth.mockRestore();
+      clientWidth.mockRestore();
+    }
   });
 });

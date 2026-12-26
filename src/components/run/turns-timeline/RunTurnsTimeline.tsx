@@ -23,9 +23,11 @@
 //      放大后滚轮横走时间轴；
 //   ④ 测距是显式模式（工具条尺子）：开着才量时距，不与导航抢单击。
 //
-// 版面：一个纵向滚动容器装下「轴行（吸顶）+ 名列与道 + 横向滚动条（吸底，
-// 放大后才出现）」——道多的 run 包纵向翻看时轴与滚动条始终在位，名列与道
-// 永远同步；轴与道的横向滚动位置只有一个来源（道区容器），轴区镜像它。
+// 版面：时间线是 Turns 页顶部的一块固定区域，下面的节点列表和轮次详情才有
+// 地方。自上而下三段：工具条；一个有高度上限的纵向滚动容器，装下「轴行（吸顶）
+// + 名列与道 + 横向滚动条（吸底，放大后才出现）」——道再多也只占这一块，纵向
+// 翻看时轴与滚动条始终在位，名列与道永远同步，轴与道的横向滚动位置只有一个
+// 来源（道区容器），轴区镜像它；图例默认只占一行（TimelineLegend）。
 //
 // 性能契约：道行子树逐道 memo——换选只有「上一选 / 当前选」两道重渲染，其余
 // 动的只是覆盖层里的选中层，且只动 transform / width / opacity（见 globals.css
@@ -67,6 +69,7 @@ import {
   type SelectionSegment,
 } from "./selection-geometry";
 import { TimelineLanes, type LaneSelection } from "./TimelineLanes";
+import { TimelineLegend } from "./TimelineLegend";
 
 const THRESHOLDS = [
   { ms: 60_000, label: "1m" },
@@ -83,8 +86,9 @@ const ZOOM_FACTOR = 2;
 
 const AXIS_H = 20;
 const LABEL_W = 96;
-/** 整个图区（轴 + 道 + 滚动条）的最大高度：约 12 道一屏，再多纵向翻 */
-const MAX_PLOT_H = 288;
+/** 图区（轴 + 道 + 滚动条）的最大高度：约 8 道一屏，再多纵向翻——时间线整体
+ *  （工具条 + 图区 + 一行图例）约 280px，不给下面的列表和详情挤地方 */
+const MAX_PLOT_H = 200;
 /** 选中区间的离视口边缘不足这么多像素即视为「走出视野」 */
 const FOLLOW_MARGIN_PX = 48;
 /** 测距瞄准时刻牌过了这个百分比改挂光标左侧，免得出右界 */
@@ -480,7 +484,6 @@ export function RunTurnsTimeline({
       return next;
     });
   }, []);
-  const anyHidden = model ? model.legend.some(item => hiddenTypes.has(item.key)) : false;
   const toggleAllTypes = useCallback(() => {
     setHiddenTypes(prev => (prev.size > 0 ? new Set<string>() : new Set(modelRef.current?.legend.map(item => item.key) ?? [])));
   }, []);
@@ -749,44 +752,14 @@ export function RunTurnsTimeline({
             )}
           </div>
 
-          {/* 图例 = 子代理类型过滤（无子代理时整行不出现） */}
+          {/* 图例 = 子代理类型过滤（无子代理时整行不出现）：默认只占一行 */}
           {plot.model.legend.length > 0 && (
-            <div data-legend className="flex flex-wrap items-center gap-x-1 gap-y-0.5 border-t border-foreground/[0.06] px-4 py-1.5">
-              {plot.model.legend.map(item => {
-                const on = !hiddenTypes.has(item.key);
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    data-legend-item={item.key}
-                    aria-pressed={on}
-                    title={on ? "点击隐藏该类型" : "点击显示该类型"}
-                    className={cn(
-                      "flex h-5 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[11px] transition-colors hover:bg-muted/60",
-                      on ? "text-foreground/85" : "text-muted-foreground/70",
-                    )}
-                    onClick={() => toggleType(item.key)}
-                  >
-                    <span
-                      className="size-2 shrink-0 rounded-full ring-1 ring-foreground/15 transition-colors"
-                      style={{ backgroundColor: on ? item.color : "transparent" }}
-                      aria-hidden
-                    />
-                    <span className="max-w-[160px] truncate">{item.key}</span>
-                    <span className="tabular-nums text-muted-foreground">{item.count}次</span>
-                  </button>
-                );
-              })}
-              <span className="mx-1 h-3 w-px bg-foreground/[0.1]" aria-hidden />
-              <button
-                type="button"
-                data-legend-all
-                className="h-5 cursor-pointer rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-                onClick={toggleAllTypes}
-              >
-                {anyHidden ? "显示全部" : "隐藏全部"}
-              </button>
-            </div>
+            <TimelineLegend
+              items={plot.model.legend}
+              hiddenTypes={hiddenTypes}
+              onToggle={toggleType}
+              onToggleAll={toggleAllTypes}
+            />
           )}
         </div>
       )}
