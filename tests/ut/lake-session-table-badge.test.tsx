@@ -46,19 +46,21 @@ function renderTableHtml(sessions: LakeSession[]): string {
 }
 
 describe('LakeSessionTable 框架徽标（type 列）', () => {
-  it('五个框架族都有徽标（Type 列不缺位）', () => {
+  it('已知框架都有徽标（Type 列不缺位）', () => {
     const html = renderTableHtml([
       session('claude-code', 'sid-claude'),
       session('opencode', 'sid-oc'),
       session('cannbot', 'sid-cannbot'),
       session('codex', 'sid-codex'),
       session('dsh', 'sid-dsh'),
+      session('raw-interaction', 'sid-raw'),
     ]);
     expect(html).toContain('>Claude Code</span>');
     expect(html).toContain('>OpenCode</span>');
     expect(html).toContain('>CANNBot</span>');
     expect(html).toContain('>Codex</span>');
     expect(html).toContain('>DSH</span>');
+    expect(html).toContain('>RawInteraction</span>');
   });
 
   it('codex 会话渲染 Codex 徽标（回归锁：此前漏分支显「—」）', () => {

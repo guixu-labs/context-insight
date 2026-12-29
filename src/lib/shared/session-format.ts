@@ -49,6 +49,7 @@ export const FRAMEWORK_LABELS: Readonly<Record<string, string>> = {
   cannbot: 'CANNBot',
   dsh: 'DSH',
   codex: 'Codex',
+  'raw-interaction': 'RawInteraction',
 };
 
 /** type 徽标配色（LakeSessionTable 徽标场景；variant 值域同 Badge 组件词表） */
@@ -58,6 +59,7 @@ export const FRAMEWORK_BADGE_VARIANTS: Readonly<Record<string, 'blue' | 'green' 
   'claude-code': 'orange',
   codex: 'purple',
   dsh: 'slate',
+  'raw-interaction': 'slate',
 };
 
 /** framework → 显示名：agent 归属经 agentFrameworkOf 剥 -proxy 后缀；品牌
