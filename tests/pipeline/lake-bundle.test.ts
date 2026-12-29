@@ -44,7 +44,6 @@ function git(cmd: string, cwd: string): string {
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-bundle-it-'));
 const BARE = path.join(TMP, 'remote.git');
 const SEED = path.join(TMP, 'seed');
-const CACHE = path.join(TMP, 'cache');
 const HOME = path.join(TMP, 'home');           // CONTEXT_INSIGHT_HOME：run-store 隔离
 const FIXTURES = path.join(TMP, 'fixtures');
 const RUNS_ROOT = path.join(HOME, 'runs');
@@ -66,7 +65,6 @@ git('git push -q origin main', SEED);
 
 seedLakeConfig(TMP, { address: BARE });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 process.env.CONTEXT_INSIGHT_HOME = HOME;
 
 // ── fixture 构造 ──────────────────────────────────────────────────────

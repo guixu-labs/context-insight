@@ -19,11 +19,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const LAKE_CACHE = path.join(os.tmpdir(), `lake-import-guard-${process.pid}`);
-fs.rmSync(LAKE_CACHE, { recursive: true, force: true });
-fs.mkdirSync(path.join(LAKE_CACHE, '.git'), { recursive: true });
-process.env.LAKE_CACHE_DIR = LAKE_CACHE;
-
 const execMock = vi.fn((_args: string[]) => Buffer.alloc(0));
 vi.mock('node:child_process', () => ({ execFileSync: execMock }));
 

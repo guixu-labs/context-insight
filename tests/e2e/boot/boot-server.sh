@@ -26,6 +26,8 @@
 # 配置与真实 ~/.context-insight 物理断开）、CONTEXT_LOG=0（不写用户日志目录）、
 # INSIGHT_DIST_DIR=.next-e2e（构建产物与生产 .next 物理隔离——门禁与运行中
 # 实例并行不再互抽产物，2026-11-12 混代事故的根因面）。
+# 数据仓 lake 的配置/凭据/镜像随 context-bay 住 CBAY_HOME（A4，缺省 ~/.context-bay）：
+# 同样指进 e2e home，与开发机真实 ~/.context-bay 断开
 set -euo pipefail
 
 # tests/e2e/boot → 仓库根
@@ -41,6 +43,7 @@ rm -rf "$E2E_HOME"
 mkdir -p "$E2E_HOME"
 export DATABASE_URL="file:$DB"
 export CONTEXT_INSIGHT_HOME="$E2E_HOME"
+export CBAY_HOME="$E2E_HOME/context-bay"
 export CONTEXT_LOG=0
 export CONTEXT_LOG_FILE=0
 # 构建产物隔离（next.config.ts 按此 env 分流 distDir）：构建与起服都必须带

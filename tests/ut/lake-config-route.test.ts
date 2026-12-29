@@ -13,7 +13,9 @@
 //      原始输入原样落盘）
 //   ③ PUT 校验：缺地址/地址元字符/非法分支/非法目录 → 400（错误指向字段）
 //   ④ DELETE 清除后 GET 回到未配置态
-// 隔离：CONTEXT_PROXY_DIR 重定向到临时目录（server-config 路径随之前缀）。
+// 隔离：CBAY_HOME 指向临时目录（config.json 随之落在其下；A4 起 lake 文件根是
+// context-bay 的本机目录，不再是 CONTEXT_PROXY_DIR）。本文件不写 config.json 以外的东西，
+// 只设环境变量即可（库在首次调用时读它）。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { NextRequest } from 'next/server';
 import fs from 'node:fs';
@@ -24,11 +26,11 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-config-route-it-'));
 const savedEnv: Record<string, string | undefined> = {};
 
 beforeAll(() => {
-  for (const k of ['CONTEXT_PROXY_DIR']) {
+  for (const k of ['CBAY_HOME']) {
     savedEnv[k] = process.env[k];
     delete process.env[k];
   }
-  process.env.CONTEXT_PROXY_DIR = path.join(TMP, 'proxy');
+  process.env.CBAY_HOME = path.join(TMP, 'context-bay');
 });
 
 afterAll(() => {
@@ -89,7 +91,7 @@ describe('设置页·数据之湖远端偏好 API', () => {
     expect(readServerLakeConfig()?.address).toBe('https://example.com/lake.git');
   });
 
-  it('④ DELETE 清除 → GET 回到未配置态', async () => {
+  it('④ DELETE 清除 → GET 回到未配置态（文件里没有别的键时整份删掉，与切换前一致）', async () => {
     const res = await route.DELETE();
     expect(res.status).toBe(200);
     expect(readServerLakeConfig()).toBeNull();
@@ -120,6 +122,69 @@ describe('设置页·数据之湖远端偏好 API', () => {
     expect(readServerLakeConfig()?.lfs).toBe(true);
     // 收尾清理，不影响其他用例的未配置前提
     await route.DELETE();
+  });
+
+  it('⑥ HTTP 面形状不变（A4）：config.json 带 context-bay 的 §3.4 键时，GET 只回原来的 5 个键、PUT 只写远端键且不洗掉别的键', async () => {
+    // 启动接线 / cbay config set 会往同一个 config.json 写 commit / submitter / legacyConfigDirs /
+    // viewer / insightUrl——它们不进 insight 的设置页响应（设计稿 §5.5 第一层）
+    fs.mkdirSync(path.dirname(serverConfigPath()), { recursive: true });
+    fs.writeFileSync(serverConfigPath(), `${JSON.stringify({
+      address: 'https://example.com/lake.git', branch: 'main', directory: 'trace', lfs: false,
+      commit: { name: 'context-bay', email: 'bay@localhost' }, submitter: 'workflow-controller',
+      legacyConfigDirs: ['.cannbot-insight'], viewer: { port: 21026 }, insightUrl: 'http://127.0.0.1:21025',
+    }, null, 2)}\n`);
+    try {
+      const got = await (await route.GET()).json();
+      expect(Object.keys(got).sort()).toEqual(['address', 'branch', 'configured', 'directory', 'lfs']);
+      expect(got).toEqual({ configured: true, address: 'https://example.com/lake.git', branch: 'main', directory: 'trace', lfs: false });
+      // PUT：响应与切换前相同（{ ok: true }），请求体多出的键被忽略；PUT 是远端四键的全量写
+      // （不带 branch/directory 就清掉——切换前同样如此），文件里别的键保留
+      const res = await put({ address: 'https://example.com/lake2.git', lfs: false, commit: { name: 'x', email: 'y' }, insightUrl: 'http://evil' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      const onDisk = JSON.parse(fs.readFileSync(serverConfigPath(), 'utf8'));
+      expect(onDisk).toEqual({
+        address: 'https://example.com/lake2.git', lfs: false,
+        commit: { name: 'context-bay', email: 'bay@localhost' }, submitter: 'workflow-controller',
+        legacyConfigDirs: ['.cannbot-insight'], viewer: { port: 21026 }, insightUrl: 'http://127.0.0.1:21025',
+      });
+      expect(Object.keys(await (await route.GET()).json()).sort()).toEqual(['address', 'branch', 'configured', 'directory', 'lfs']);
+    } finally {
+      // DELETE 只清远端键：§3.4 键留在文件里（⑦ 锁），这里收尾把文件整个删掉，不影响后面的用例
+      await route.DELETE();
+      fs.rmSync(serverConfigPath(), { force: true });
+    }
+  });
+
+  it('⑦ DELETE 不洗 context-bay 自己的键（A4）：只清远端四键，commit / submitter / viewer / insightUrl / legacyConfigDirs 与文件保留，GET 回 configured:false', async () => {
+    const { getConfig } = await import('context-bay/lake');
+    fs.mkdirSync(path.dirname(serverConfigPath()), { recursive: true });
+    fs.writeFileSync(serverConfigPath(), `${JSON.stringify({
+      address: 'https://example.com/lake.git', branch: 'main', directory: 'trace', lfs: false,
+      commit: { name: 'context-bay', email: 'bay@localhost' }, submitter: 'workflow-controller',
+      legacyConfigDirs: ['.context-insight', '.cannbot-insight'], viewer: { port: 21026 }, insightUrl: 'http://127.0.0.1:21025',
+    }, null, 2)}\n`);
+    try {
+      const res = await route.DELETE();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(getConfig()).toEqual({
+        commit: { name: 'context-bay', email: 'bay@localhost' }, submitter: 'workflow-controller',
+        legacyConfigDirs: ['.context-insight', '.cannbot-insight'], viewer: { port: 21026 }, insightUrl: 'http://127.0.0.1:21025',
+      });
+      expect(readServerLakeConfig()).toBeNull();
+      expect(await (await route.GET()).json()).toEqual({ configured: false, address: '', branch: '', directory: '', lfs: true });
+    } finally {
+      fs.rmSync(serverConfigPath(), { force: true });
+    }
+  });
+
+  it('⑧ DELETE 对损坏的 config.json（不是合法 JSON 对象）：退回整份删除，不 500', async () => {
+    fs.mkdirSync(path.dirname(serverConfigPath()), { recursive: true });
+    fs.writeFileSync(serverConfigPath(), '{ not json');
+    const res = await route.DELETE();
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(serverConfigPath())).toBe(false);
   });
 });
 

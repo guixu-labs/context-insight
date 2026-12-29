@@ -20,6 +20,7 @@ import { invalidateObservationCaches } from '@/lib/observe/invalidation';
 import { getScorecard } from '@/lib/collection/lake-view/insight-data';
 import { sessionHref } from '@/lib/shared/session-link';
 import { isSoloRunId, soloTaskIdOf } from '@/lib/run/identity';
+import { LAKE_VIEWER_GIT_IDENT } from '@/lib/branding';
 import {
   appendNote, putScorecard, editNote, readRecords, readSubmitInfo, setOpGen,
   readParadigmTarget, setParadigmTarget, NotesConflictError,
@@ -55,7 +56,7 @@ function settleUpload(job: ReturnType<typeof beginUploadJob> | null, err?: unkno
 
 export async function POST(request: NextRequest) {
   // 单源架构：数据动作（list/dirs/import/upload）的远端一律 resolveLakeRemote()
-  // 读服务端 lake-config.json，请求体 config 对它们无意义（忽略）。探测动作
+  // 读服务端 ~/.context-bay/config.json，请求体 config 对它们无意义（忽略）。探测动作
   // （test/branches/dirs 浏览）走 resolveAdhocRemote 拿编辑态显式值。remote
   // 在各分支内按需 resolve；fail() 脱敏消费 nullable remote
   let remote: ReturnType<typeof resolveLakeRemote> | null = null;
@@ -153,7 +154,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 数据动作：单源（服务端 lake-config.json），忽略请求体 config
+    // 数据动作：单源（服务端 ~/.context-bay/config.json），忽略请求体 config
     try {
       remote = resolveLakeRemote();
     } catch (err) {
@@ -437,18 +438,18 @@ export async function POST(request: NextRequest) {
           // 会话误判成「未导入或未评分」
           const card = await getScorecard(sid, undefined, dual ? (session.recording === 'native' ? 'native' : 'capture') : undefined);
           if (!card) return NextResponse.json({ error: '无评分卡（该会话未导入或未评分）' }, { status: 409 });
-          records = await putScorecard(session, card);
+          records = await putScorecard(session, card, undefined, LAKE_VIEWER_GIT_IDENT);
         } else if (writeKind === 'edit') {
           if (!edit.ts || !edit.text) return NextResponse.json({ error: 'ts and text required' }, { status: 400 });
-          const edited = await editNote(session, { ts: edit.ts, text: edit.text }, edit.newText);
+          const edited = await editNote(session, { ts: edit.ts, text: edit.text }, edit.newText, undefined, LAKE_VIEWER_GIT_IDENT);
           records = edited.records;
           redacted = edited.redacted;
         } else if (writeKind === 'opgen') {
           if (opGen === 'invalid') return NextResponse.json({ error: "value must be 'success' | 'failure' | null" }, { status: 400 });
-          await setOpGen(session, opGen);
+          await setOpGen(session, opGen, undefined, LAKE_VIEWER_GIT_IDENT);
         } else {
           if (!noteText.trim()) return NextResponse.json({ error: 'text required' }, { status: 400 });
-          const appended = await appendNote(session, noteText);
+          const appended = await appendNote(session, noteText, undefined, LAKE_VIEWER_GIT_IDENT);
           records = appended.records;
           redacted = appended.redacted;
         }
@@ -497,7 +498,7 @@ export async function POST(request: NextRequest) {
       const baselineMs = typeof raw.baselineMs === 'number' ? raw.baselineMs : null;
       const expectedMs = typeof raw.expectedMs === 'number' ? raw.expectedMs : null;
       try {
-        await setParadigmTarget(name, baselineMs, expectedMs);
+        await setParadigmTarget(name, baselineMs, expectedMs, undefined, LAKE_VIEWER_GIT_IDENT);
         logInfo('route:ingest/lake', '优化目标已写入', { name, baselineMs, expectedMs });
         return NextResponse.json({ name, target: await readParadigmTarget(name) });
       } catch (e) {

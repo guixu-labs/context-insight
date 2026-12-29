@@ -44,7 +44,6 @@ function git(cmd: string, cwd: string): string {
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-upload-hardening-'));
 const BARE = path.join(TMP, 'remote.git');
-const CACHE = path.join(TMP, 'cache');
 const FIXTURES = path.join(TMP, 'fixtures');
 
 execSync(`git init --bare -b main "${BARE}"`, { stdio: 'pipe' });
@@ -62,7 +61,6 @@ git('git config uploadpack.allowAnySHA1InWant true', BARE);
 }
 
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 seedLakeConfig(TMP, { address: BARE });
 
 const SID = 'cc-upload-hardening-01';

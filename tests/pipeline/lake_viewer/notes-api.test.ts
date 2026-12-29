@@ -24,7 +24,6 @@ import { seedLakeConfig, switchLakeConfig } from '../../helpers/lake-env';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-viewer-notes-'));
 const BARE = path.join(TMP, 'lake.git');
 seedLakeConfig(TMP, { address: BARE });
-process.env.LAKE_VIEWER_CACHE_DIR = path.join(TMP, 'cache');
 process.env.SCORING_DATA_DIR = path.join(TMP, 'scorecards');
 
 const prisma = new PrismaClient();
@@ -367,11 +366,9 @@ describe('归属取当前位置首传（跨位置迁移）', () => {
         sessions: [{ sid: 'ele-mig0001', paradigm: 'elementwise', framework: 'opencode' }],
       },
     ]);
-    // 换湖走服务端 lake-config.json（单源；env 地址通道已退役，翻 env 不生效）。
-    // config 与镜像 cacheDir 都是模块加载时求值：换湖必须 resetModules 后再
-    // 导入，且给新湖独立 cacheDir（沿用旧镜像会拿着旧湖的克隆不重 fetch）
-    const prevCache = process.env.LAKE_VIEWER_CACHE_DIR;
-    process.env.LAKE_VIEWER_CACHE_DIR = path.join(TMP, 'cache-mig');
+    // 换湖走服务端 config.json（单源；env 地址通道已退役，翻 env 不生效）。config 每次
+    // 调用现读、镜像目录按远端地址分（<CBAY_HOME>/mirrors/<hash>，新湖 = 新镜像）；runs.ts
+    // 模块级 TTL 缓存必须 resetModules 后再导入
     switchLakeConfig({ address: BARE2 });
     try {
       vi.resetModules();
@@ -390,7 +387,6 @@ describe('归属取当前位置首传（跨位置迁移）', () => {
       expect(notes.submit.description).toBe('范式上传');
     } finally {
       switchLakeConfig({ address: BARE });
-      process.env.LAKE_VIEWER_CACHE_DIR = prevCache;
       vi.resetModules();
     }
   });
@@ -480,10 +476,8 @@ describe('归属 meta 快照优先（D 根治层）', () => {
         sessions: [{ sid: 'ele-dsnap01', paradigm: 'elementwise', framework: 'claude-code', jsonlLines: 3, submitter: 'li4', description: 'D 快照权威', remark: 'meta 备注' }],
       },
     ]);
-    // 单源：换湖 = 改 lake-config.json（每次调用现读）；runs.ts 模块级 TTL
-    // 缓存必须 resetModules（与迁移 describe 同款）
-    const prev = { cache: process.env.LAKE_VIEWER_CACHE_DIR };
-    process.env.LAKE_VIEWER_CACHE_DIR = path.join(TMP, 'cache-dsnap');
+    // 单源：换湖 = 改 config.json（每次调用现读；镜像目录按远端地址分）；runs.ts 模块级
+    // TTL 缓存必须 resetModules（与迁移 describe 同款）
     switchLakeConfig({ address: BARE3 });
     try {
       vi.resetModules();
@@ -517,7 +511,6 @@ describe('归属 meta 快照优先（D 根治层）', () => {
       expect(entry?.description).toBe('D 快照权威');
     } finally {
       switchLakeConfig({ address: BARE });
-      process.env.LAKE_VIEWER_CACHE_DIR = prev.cache;
       vi.resetModules();
     }
   });
@@ -580,10 +573,12 @@ describe('备注密钥治理（appendNote / editNote）', () => {
   it('清洗后仍有残留：拒绝写入（422 + governance），仓内记录不变', async () => {
     const POST = await lakePOST();
     const before = notesBlob();
-    // 残留形态由治理层判定，这里让治理函数报残留，锁路由的拒绝分支
-    const governance = await import('../../../src/lib/lake/governance');
-    const spy = vi.spyOn(governance, 'governFreeText').mockImplementationOnce(() => {
-      throw new governance.GovernanceError('拒绝写入：清洗后仍检出疑似密钥残留。');
+    // 残留形态由治理层判定，这里让路由直接依赖的 appendNote 抛 GovernanceError，锁路由的
+    // 拒绝分支（治理函数在 context-bay 包内部被调用，对 insight 侧转出模块的 spy 够不着）
+    const notes = await import('../../../src/lib/lake/notes');
+    const { GovernanceError } = await import('../../../src/lib/lake/governance');
+    const spy = vi.spyOn(notes, 'appendNote').mockImplementationOnce(() => {
+      throw new GovernanceError('拒绝写入：清洗后仍检出疑似密钥残留。');
     });
     try {
       const res = await POST(notesReq(SESSION, { kind: 'note', text: '无法完全清洗的文本' }));

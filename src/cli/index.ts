@@ -30,6 +30,7 @@ import { authCommand } from './commands/auth';
 import { importBundleCommand, runsCommand } from './commands/run';
 import { scoreCommand } from './commands/score';
 import { InsightError } from './errors';
+import { setupContextBay, wireContextBayLogger } from '@/lib/context-bay-setup';
 
 export function createProgram(): Command {
   const program = new Command();
@@ -52,6 +53,8 @@ export function createProgram(): Command {
       await runTui(loadConfig(globalOpts));
     });
 
+  const authCmd = authCommand();
+
   program.addCommand(sessionsCommand());
   program.addCommand(sessionCommand());
   program.addCommand(statsCommand());
@@ -65,10 +68,18 @@ export function createProgram(): Command {
   program.addCommand(exportCommand());
   program.addCommand(exportMdCommand());
   program.addCommand(uploadCommand());
-  program.addCommand(authCommand());
+  program.addCommand(authCmd);
   program.addCommand(importBundleCommand());
   program.addCommand(runsCommand());
   program.addCommand(scoreCommand());
+
+  // ctxi auth 直接读写服务端配置与凭据文件：执行前接线 context-bay（幂等），服务端首次启动之前
+  // 也能看到迁移后的配置与凭据。日志走 stderr——CLI 的 stdout 是用户可见输出。upload / import /
+  // import-bundle / runs 走 HTTP 到运行中的服务端，不需要本地迁移，不挂。--version / --help 不经
+  // 这里，不触发迁移、不写配置、不打日志。setupContextBay 自身绝不抛，这里再兜一层
+  authCmd.hook('preAction', () => {
+    try { setupContextBay({ logger: 'stderr' }); } catch (e) { console.error(`[lake] context-bay 接线异常（已跳过）: ${e instanceof Error ? e.message : String(e)}`); }
+  });
 
   return program;
 }
@@ -86,6 +97,9 @@ const isCliEntry = (() => {
   }
 })();
 if (isCliEntry) {
+  // context-bay 库内日志一律走 stderr（stdout 是用户可见输出）；数据仓相关命令的迁移 / 配置接线
+  // 挂在各自的 preAction 上（见 createProgram），`--version` / `--help` 不触发
+  wireContextBayLogger('stderr');
   const program = createProgram();
   program.parseAsync(process.argv).catch((err: Error) => {
     if (err instanceof InsightError) {

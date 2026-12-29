@@ -26,7 +26,6 @@ import { seedLakeConfig } from '../../helpers/lake-env';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-viewer-deeplink-'));
 seedLakeConfig(TMP, { address: path.join(TMP, 'lake.git') });
-process.env.LAKE_CACHE_DIR = path.join(TMP, 'insight-cache');
 process.env.SCORING_DATA_DIR = path.join(TMP, 'scorecards');
 process.env.LAKE_LFS = '0';
 

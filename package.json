@@ -74,6 +74,7 @@
     "cli-truncate": "^6.0.0",
     "clsx": "^2.1.1",
     "commander": "^15.0.0",
+    "context-bay": "git+https://github.com/cywang6/context-bay.git#260899e",
     "esbuild": "^0.25.0",
     "eslint": "^9",
     "eslint-config-next": "16.2.9",

@@ -51,7 +51,6 @@ git('git push -q origin main', SEED);
 
 seedLakeConfig(TMP, { address: BARE });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = path.join(TMP, 'cache');
 
 // ── 会话原件（claude 布局）：主会话 5 次调用（派发 / 输出里有异常 / 来源记录的失败 /
 // 有兜底的报错 / 成功），子代理 2 次调用（失败 / 成功）──

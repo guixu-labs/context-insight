@@ -21,11 +21,10 @@ import { PrismaClient } from '@prisma/client';
 import { NextRequest } from 'next/server';
 import { makeBareLake } from '../../ut/lake_viewer/helpers/makeLake';
 import { withDbRaceRetry } from '../../db-race';
-import { seedLakeConfig, switchLakeConfig } from '../../helpers/lake-env';
+import { isolateCbayHome, seedLakeConfig, switchLakeConfig } from '../../helpers/lake-env';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-viewer-runsapi-'));
 seedLakeConfig(TMP, { address: path.join(TMP, 'lake.git') });
-process.env.LAKE_CACHE_DIR = path.join(TMP, 'insight-cache');
 process.env.SCORING_DATA_DIR = path.join(TMP, 'scorecards');
 // 本套件测导入编排（物化→写库→状态翻转），不测 LFS bootstrap——无 git-lfs
 // 的机器上默认 LFS 模式会 requireGitLfs fail-fast，fixture 显式关掉聚焦逻辑
@@ -170,22 +169,27 @@ describe('action paradigm-summary', () => {
 });
 
 describe('镜像目录共用（session 文件只落一处）', () => {
-  it('P2 统一回归：LAKE_VIEWER_CACHE_DIR 仍是最前优先级（双栈时代兼容链）', async () => {
+  it('镜像目录随 CBAY_HOME：<CBAY_HOME>/mirrors/<hash>；LAKE_VIEWER_CACHE_DIR / LAKE_CACHE_DIR 已退役不再生效', async () => {
     const { resolveLakeRemote } = await import('../../../src/lib/lake/remote');
+    const { mirrorsRoot } = await import('../../../src/lib/lake/server-config');
     const base = resolveLakeRemote().cacheDir;
+    expect(base.startsWith(mirrorsRoot())).toBe(true);
+    // insight 时代的环境变量通道（双栈兼容链）随 A4 退役：设了也不改镜像位置
     process.env.LAKE_VIEWER_CACHE_DIR = path.join(TMP, 'viewer-override');
+    process.env.LAKE_CACHE_DIR = path.join(TMP, 'insight-override');
     try {
-      expect(resolveLakeRemote().cacheDir).toContain('viewer-override');
-      expect(resolveLakeRemote().cacheDir).not.toBe(base);
+      expect(resolveLakeRemote().cacheDir).toBe(base);
+      expect(resolveLakeRemote().cacheDir).not.toContain('override');
     } finally {
       delete process.env.LAKE_VIEWER_CACHE_DIR;
+      delete process.env.LAKE_CACHE_DIR;
     }
   });
 
   it('冷启动锁不跨克隆：viewer 异步克隆期间 lake 同步 ensure 不死锁', async () => {
-    const coldDir = path.join(TMP, 'cold-shared');
-    process.env.LAKE_CACHE_DIR = coldDir;
-    process.env.LAKE_VIEWER_CACHE_DIR = coldDir;
+    // 换一个全新的 CBAY_HOME（空 config 写同一远端）= 冷镜像，强制走克隆路径
+    const coldHome = isolateCbayHome(path.join(TMP, 'cold'));
+    switchLakeConfig({ address: path.join(TMP, 'lake.git') });
     try {
       const viewerMirror = await import('../../../src/lib/lake/mirror');
       const lakeMirror = viewerMirror;
@@ -197,9 +201,9 @@ describe('镜像目录共用（session 文件只落一处）', () => {
       expect(fs.existsSync(path.join(dir2, '.git'))).toBe(true);
       const dir1 = await pending;
       expect(fs.existsSync(path.join(dir1, '.git'))).toBe(true);
+      expect(dir1.startsWith(path.join(coldHome, 'mirrors'))).toBe(true);
     } finally {
-      delete process.env.LAKE_VIEWER_CACHE_DIR;
-      process.env.LAKE_CACHE_DIR = path.join(TMP, 'insight-cache');
+      seedLakeConfig(TMP, { address: path.join(TMP, 'lake.git') });
     }
   });
 });

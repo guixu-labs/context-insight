@@ -24,7 +24,6 @@ import { seedLakeConfig } from '../../helpers/lake-env';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-viewer-delcache-'));
 seedLakeConfig(TMP, { address: path.join(TMP, 'lake.git') });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_VIEWER_CACHE_DIR = path.join(TMP, 'cache');
 
 const SID = 'del-aaaa1111';
 const prisma = new PrismaClient();

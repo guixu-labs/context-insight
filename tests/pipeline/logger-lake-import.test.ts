@@ -29,7 +29,7 @@ const BARE = path.join(TMP, 'remote.git');
 const SEED = path.join(TMP, 'seed');
 
 const savedEnv: Record<string, string | undefined> = {};
-const ENV_KEYS = ['CONTEXT_LOG', 'CONTEXT_LOG_DIR', 'CONTEXT_PROXY_DIR', 'LAKE_CACHE_DIR', 'LAKE_LFS'] as const;
+const ENV_KEYS = ['CONTEXT_LOG', 'CONTEXT_LOG_DIR', 'LAKE_LFS'] as const;
 
 function git(cmd: string, cwd: string): void {
   execSync(cmd, { cwd, stdio: 'pipe', timeout: 60_000 });

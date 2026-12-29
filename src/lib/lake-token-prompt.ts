@@ -55,7 +55,7 @@ export function isUnconfiguredRemote(config: LakeConfig | null = loadLakeConfig(
   return resolveRemoteAddress(config) === ''
 }
 
-/** 服务端配置状态（lake-config.json——单源架构的唯一配置源，设置页保存
+/** 服务端配置状态（~/.context-bay/config.json——单源架构的唯一配置源，设置页保存
  *  落盘，全机生效）。未配置预检（Import/上传弹窗）：未配 → 弹引导（保存后
  *  自动重试）；已配 → 请求不带 config，服务端单源解析。 */
 export async function serverLakeConfigStatus(): Promise<{ configured: boolean; address: string; branch: string }> {

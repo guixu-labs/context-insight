@@ -37,6 +37,9 @@ import {
 } from '@/lib/ingest/native-counterpart';
 import { createLogger } from '@/lib/logger';
 import { StageClock, describeStages, type StageMs } from './stage-clock';
+import { BRAND_GIT_IDENT } from '@/lib/branding';
+// 会话提交信息的构造随 lake 核心搬进 context-bay（从本文件原样抽出，字节不变，A4 改 import）
+import { sessionCommitMessage } from 'context-bay/lake';
 
 const lakeLog = createLogger('lake');
 import type { PrismaClient } from '@prisma/client';
@@ -544,10 +547,12 @@ export async function uploadLakeSession(
     clock.sync('govern', () => governStagedSession(stagingDir, sid));
     // 范式行由服务端从结构化字段注入（git log 人类可读；列表 paradigm 以目录
     // 为准）。必须放在空行后的 body：git %s 会把 subject 折叠成单行，混进
-    // subject 会污染 parseCommitSubject 的 description 提取
-    const commitMessage = governedDescription.trim() + (categoryValue ? `\n\n范式: ${categoryValue}${baseline ? '（baseline）' : ''}` : '');
+    // subject 会污染 parseCommitSubject 的 description 提取——构造在 context-bay
+    // 的 sessionCommitMessage（从本文件原样抽出，字节不变）
+    const commitMessage = sessionCommitMessage(governedDescription, categoryValue, baseline);
     const tUp = Date.now();
-    const result = await uploadFolder(stagingDir, sid, commitMessage, rem, categoryValue, baseline, recording, clock);
+    // 提交身份显式传 insight 自己的（库缺省是 context-bay；cannbot 变体由 pack-cannbot 翻转）
+    const result = await uploadFolder(stagingDir, sid, commitMessage, rem, categoryValue, baseline, recording, clock, BRAND_GIT_IDENT);
     lakeLog.info('upload done', { sid, recording, category: categoryValue, baseline: baseline ?? false, submitter, redacted, unchanged: result.unchanged, ms: Date.now() - tUp, stages: describeStages({ ...clock.stages, ...result.stages }) });
     return { ...result, sid, redacted, stages: { ...clock.stages, ...result.stages } };
   } finally {

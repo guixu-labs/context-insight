@@ -8,8 +8,8 @@
 
 // `ctxi auth` 命令 IT：交互流程（注入 prompts/probe）、非交互三件套、
 // --status 脱敏清单、--clear、非 TTY 拒绝与令牌空输入取消。隔离：
-// CONTEXT_PROXY_DIR 重定向到临时目录（凭据文件跟随），env 快照恢复。
-// 夹具一律 example.com（安全规范）。
+// CBAY_HOME 指向临时目录（config.json / credentials 随之落在其下；A4 起 lake 文件根
+// 是 context-bay 的本机目录），env 快照恢复。夹具一律 example.com（安全规范）。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -23,11 +23,11 @@ const savedEnv: Record<string, string | undefined> = {};
 
 beforeAll(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'ctxi-auth-it-'));
-  for (const k of ['CONTEXT_PROXY_DIR', 'LAKE_PUSH_URL', 'LAKE_USERNAME', 'LAKE_TOKEN', 'LAKE_REMOTE_URL']) {
+  for (const k of ['CBAY_HOME', 'LAKE_PUSH_URL', 'LAKE_USERNAME', 'LAKE_TOKEN', 'LAKE_REMOTE_URL']) {
     savedEnv[k] = process.env[k];
     delete process.env[k];
   }
-  process.env.CONTEXT_PROXY_DIR = path.join(home, 'proxy');
+  process.env.CBAY_HOME = path.join(home, 'context-bay');
   // 单源：回车默认地址 = 服务端 lake-config.json 的当前远端（夹具零真实地址）
   writeServerLakeConfig({ address: 'https://example.com/env-lake.git' });
 });

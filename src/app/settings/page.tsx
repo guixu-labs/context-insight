@@ -35,7 +35,7 @@ export default function SettingsPage() {
   const [token, setToken] = useState("")
   const [branch, setBranch] = useState("")
   const [directory, setDirectory] = useState("")
-  // LFS 模式（服务端 lake-config.json 的 lfs 字段回显，缺省 true）：平台不
+  // LFS 模式（服务端 ~/.context-bay/config.json 的 lfs 字段回显，缺省 true）：平台不
   // 向普通代码仓开放 LFS 时（上传报 project lfs not enabled）关掉即走普通 git
   const [lfs, setLfs] = useState(true)
   const [savedFlag, setSavedFlag] = useState(false)
@@ -68,7 +68,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     // 渲染期零读 localStorage（hydration 契约，同 v1.84 AIProviderConfigPanel）。
-    // 单源架构：服务端 lake-config.json 为准（全机生效）；未配置时用 legacy
+    // 单源架构：服务端 ~/.context-bay/config.json 为准（全机生效）；未配置时用 legacy
     // localStorage 值预填表单（存量用户保存一次即完成迁移）。凭据形态字段
     // （authMode/账号/令牌）不落服务端配置文件，从 legacy 预填或空
     void (async () => {
@@ -157,7 +157,7 @@ export default function SettingsPage() {
     setAuthHint(null)
   }
 
-  // 保存（单源架构）：远端偏好（地址/分支/目录）落服务端 lake-config.json
+  // 保存（单源架构）：远端偏好（地址/分支/目录）落服务端 ~/.context-bay/config.json
   // ——全机生效（导入/上传/Viewer/CLI 共读同一份）；legacy localStorage 同步
   // 清除（防旧值在服务端配置清空后复活）。凭据（用户名+令牌/密码）落服务端
   // lake-auth.json（与 cpx 同机共享）。凭据操作走 planCredentialAction 决策：
@@ -568,7 +568,7 @@ export default function SettingsPage() {
                 {savedFlag && <span className="text-xs text-emerald-600 dark:text-emerald-400">✓ 已保存</span>}
               </div>
               <p className="border-t border-border/40 pt-4 text-[11px] leading-relaxed text-muted-foreground/70">
-                凭据保存在本机服务端（~/.context-insight/lake-auth.json，权限 0600），cpx 与 insight 上传/下载共用同一份；地址/分支/目录偏好同时存浏览器本地与服务端（~/.context-insight/lake-config.json）——viewer 与跨浏览器共享同一配置。数据仓默认需凭据推送（需仓主将你的账号加为协作者）。
+                凭据保存在本机服务端（~/.context-bay/credentials/lake-auth.json，权限 0600），insight 上传/下载与 context-bay（数据仓查看器、cbay 命令行）共用同一份；地址/分支/目录偏好同时存浏览器本地与服务端（~/.context-bay/config.json）——数据仓查看器与跨浏览器共享同一配置。首次启动会从 ~/.context-insight 自动复制已有的配置与凭据（不移动旧文件）。数据仓默认需凭据推送（需仓主将你的账号加为协作者）。
               </p>
             </SectionCard>
           </section>

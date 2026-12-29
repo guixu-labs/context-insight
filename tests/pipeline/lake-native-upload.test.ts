@@ -33,7 +33,6 @@ function git(cmd: string, cwd: string): string {
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-native-it-'));
 const BARE = path.join(TMP, 'remote.git');
-const CACHE = path.join(TMP, 'cache');
 const FIXTURES = path.join(TMP, 'fixtures');
 const CLAUDE_ROOT = path.join(TMP, 'claude-projects');
 const CODEX_ROOT = path.join(TMP, 'codex-sessions');
@@ -53,7 +52,6 @@ git('git config uploadpack.allowAnySHA1InWant true', BARE);
 }
 
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 seedLakeConfig(TMP, { address: BARE });
 
 const SID_DISK = 'cc-native-it-disk';

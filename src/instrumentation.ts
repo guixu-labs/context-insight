@@ -13,11 +13,28 @@
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
   if (process.env.NEXT_PHASE === 'phase-production-build') return;
-  const { logInfo, loggerConfigSnapshot } = await import('@/lib/logger');
+  const { logInfo, logWarn, loggerConfigSnapshot } = await import('@/lib/logger');
   // BigInt JSON 垫片：roll-up BigInt 列配套，先于任何路由/序列化装上（幂等）
   await import('@/lib/bigint-json');
   const cfg = loggerConfigSnapshot();
   logInfo('logger', 'boot 日志配置', { enabled: cfg.enabled, level: cfg.level, file: cfg.file, stdout: cfg.stdout, dir: cfg.dir });
+  // 数据仓 lake 实现（context-bay 包）接线：本机目录 CBAY_HOME（缺省 ~/.context-bay）、库内日志
+  // 接进本 logger、首次启动从 insight 旧目录复制远端配置与凭据（一次性）、补 legacyConfigDirs（幂等）。
+  // setupContextBay 自身绝不抛（各步失败只告警、记进 failures）；这里再兜一层，接线问题不挡启动
+  const { setupContextBay } = await import('@/lib/context-bay-setup');
+  try {
+    const bay = setupContextBay();
+    // migrated = 本次真的从旧目录复制到了东西（config 或凭据任一非 missing）
+    const m = bay.migrated;
+    logInfo('lake', 'boot context-bay', {
+      home: bay.home,
+      migrated: m != null && (m.config !== 'missing' || m.auth !== 'missing'),
+      ...(m ? { config: m.config, credentials: m.auth } : {}),
+      failures: bay.failures.map(f => `${f.step}:${f.category}`).join(',') || undefined,
+    });
+  } catch (e) {
+    logWarn('lake', 'context-bay 接线异常（已跳过，不影响启动）', { error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) });
+  }
   // 构建标识自报（进程身份锚点）：version 是构建期常量、BUILD_ID 取启动时
   // 刻磁盘态——boot 行与事后磁盘对不上即混代进程实锤（2026-11-12 事故补位）
   const { readBuildIdentity } = await import('@/lib/build-identity');

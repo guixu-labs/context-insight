@@ -26,7 +26,6 @@ function git(cmd: string, cwd: string): string {
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-remote-it-'));
 const BARE_A = path.join(TMP, 'remote-a.git');
 const BARE_B = path.join(TMP, 'remote-b.git');
-const CACHE = path.join(TMP, 'cache');
 const FIXTURES = path.join(TMP, 'fixtures');
 
 function seedBare(bare: string, extraBranch?: string): void {
@@ -77,7 +76,6 @@ seedBare(BARE_B, 'srb_7_sessions');
 }
 
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 seedLakeConfig(TMP, { address: BARE_A });
 
 const SID_DEF = 'cc-remote-it-def';
@@ -94,6 +92,7 @@ const prisma = new PrismaClient();
 
 const lake = await import('../../src/lib/lake');
 const remote = await import('../../src/lib/lake/remote');
+const { mirrorsRoot } = await import('../../src/lib/lake/server-config');
 const route = await import('../../src/app/api/ingest/lake/route');
 
 const cfgDir = remote.resolveAdhocRemote({ address: BARE_A, directory: 'trace/2026-08' });
@@ -206,8 +205,9 @@ describe('中文目录远端（语料仓 <范式>/<月份> 布局）：上传 �
 describe('per-remote 缓存隔离', () => {
   it('两个远端缓存目录不同且互不串列表', () => {
     expect(cfgDir.cacheDir).not.toBe(cfgBranch.cacheDir);
-    expect(cfgDir.cacheDir.startsWith(CACHE)).toBe(true);
-    expect(cfgBranch.cacheDir.startsWith(CACHE)).toBe(true);
+    // 镜像目录随 CBAY_HOME（<CBAY_HOME>/mirrors/<sha1(url|branch)[:12]>），按远端+分支分目录
+    expect(cfgDir.cacheDir.startsWith(mirrorsRoot())).toBe(true);
+    expect(cfgBranch.cacheDir.startsWith(mirrorsRoot())).toBe(true);
     const a = lake.listLakeSessions(cfgDir);
     const b = lake.listLakeSessions(cfgBranch);
     expect(a.some(s => s.sid === SID_DIR)).toBe(true);

@@ -38,7 +38,13 @@ const nextConfig: NextConfig = {
   // 二进制——被打包器内联会把 __dirname 编译成构建期常量（如 /ROOT/...），
   // 运行机上不存在 → spawn ENOENT → 7z 读侧静默产出空会话（parseJsonlLines
   // 吞错）。external 化保运行时从真实 node_modules require，__dirname 保真。
-  serverExternalPackages: ["7zip-bin"],
+  // context-bay（数据仓 lake 实现）：Turbopack 把 instrumentation 与各路由打成不同的
+  // chunk 图，内联时各拿一份模块副本——instrumentation 里 setLogger() 注入的日志 sink 只
+  // 对它那份生效，路由里的库日志落到库默认的 stderr sink、不进 insight 的日志文件（实跑
+  // next start：import 的 materialize start/done 只以 JSON 行出现在 stderr）。external 化由 Node 从 node_modules
+  // 加载，模块缓存保证全进程同一实例，setCbayHome / setLogger 全局生效。库是零依赖的
+  // ESM，运行时直接 import 即可；客户端只用它的 client-safe 子路径（仍走打包，不受此项影响）
+  serverExternalPackages: ["7zip-bin", "context-bay"],
   // 发布态现场 build 跳过类型检查：现有代码存在 pre-existing 类型错位
   // （proxy 扩展层 wire-rounds usage 字段命名 input_tokens vs input），
   // next dev 不做全类型检查故未暴露；修它需配 IT（超发布特性范围）。

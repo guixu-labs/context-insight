@@ -17,23 +17,15 @@ export const LAKE_CONFIG_STORAGE_KEY = `${BRAND_SLUG}-lake-config`
 // cannbot 变体包内该字面量与本品牌 slug 等值，两种包都读同一批存量键
 const LEGACY_LAKE_CONFIG_STORAGE_KEY = 'cannbot-insight-cannbay-config'
 
-export type LakeAuthMode = "none" | "password" | "token"
+// LakeRemoteInput / LakeAuthMode 的定义随 lake 核心搬进了 context-bay 包（A1），这里只转出
+// 类型（insight 既有 import 不动；纯类型导入/转出在客户端组件里会被整句擦除，不会把库带进
+// 浏览器包）
+import type { LakeAuthMode, LakeRemoteInput } from "context-bay/lake"
+export type { LakeAuthMode, LakeRemoteInput } from "context-bay/lake"
 
 // 无占位默认地址：空串 = 未自定义 → 请求不带地址，后端 env 接管；后端也未
 // 配置则 fail-fast 指引（lib/lake/remote.ts resolveLakeRemote）——绝不静默
 // 指向示例地址
-
-export interface LakeRemoteInput {
-  address?: string
-  authMode?: LakeAuthMode
-  account?: string
-  password?: string
-  token?: string
-  branch?: string
-  directory?: string
-  /** LFS 模式（数据仓须启用 LFS）：.jsonl.7z/.jsonl.gz 走 LFS 指针出仓，容量脱离 git 仓配额 */
-  lfs?: boolean
-}
 
 export interface LakeConfig extends LakeRemoteInput {
   address: string
@@ -81,7 +73,7 @@ export function loadLakeConfig(): LakeConfig | null {
 // 默认仓概念已退役（二合一彻底统一）：地址必须由用户显式配置，
 // 范式目录多根模式恒开（全仓顶层目录即注册表）。directory 仅作上传缺省目录
 
-// 单源架构：远端偏好（地址/分支/目录）的唯一存储是服务端 lake-config.json
+// 单源架构：远端偏好（地址/分支/目录）的唯一存储是服务端 ~/.context-bay/config.json
 // （设置页保存/清除，全机生效）。localStorage 仅作 legacy 预填源（loadLakeConfig
 // 供设置页把存量值带进表单——新键 miss 回落旧键 cannbay-config，保存一次即
 // 迁移完成；clearLakeConfig 在保存/清除时清掉新旧两键防复活）

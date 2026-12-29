@@ -33,7 +33,6 @@ function git(cmd: string, cwd: string): string {
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-dual-it-'));
 const BARE = path.join(TMP, 'remote.git');
 const SEED = path.join(TMP, 'seed');
-const CACHE = path.join(TMP, 'cache');
 const FIXTURES = path.join(TMP, 'fixtures');
 const PARADIGM = 'dual-it';
 
@@ -50,7 +49,6 @@ git('git push -q origin main', SEED);
 
 seedLakeConfig(TMP, { address: BARE });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 
 const prisma = new PrismaClient();
 
@@ -241,7 +239,10 @@ describe('同 sid 双记录·lake 侧（sid × 记录类 全仓唯一）', () =>
         category: PARADIGM,
       }));
       expect(res.status).toBe(200);
-      expect(fs.existsSync(path.join(CACHE, 'pwn'))).toBe(false);
+      // 哨兵：git 的 cwd 是镜像目录（<CBAY_HOME>/mirrors/<hash>），注入若生效会在这棵树里造出 pwn
+      const pwn = fs.readdirSync(mirror.mirrorsRoot(), { recursive: true, withFileTypes: true })
+        .filter(d => d.name === 'pwn').map(d => path.join(d.parentPath, d.name));
+      expect(pwn).toEqual([]);
       // 物化（import 路径）同样不触发注入
       const mat = mirror.materializeSession(SID_X, undefined, 'native');
       expect(mat).toBeTruthy();

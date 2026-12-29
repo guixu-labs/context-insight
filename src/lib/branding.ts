@@ -25,6 +25,14 @@ const BRAND_SOURCE_TYPE_LEGACY = "cannbot-insight"
 // 旧目录里 pin 同版本的健康二进制直接拷贝，免去更名后重复下载
 const BRAND_LEGACY_CONFIG_DIRS = [".cannbot-insight"]
 
+// 数据仓（context-bay lake）里 commit 的机器身份——库调用方显式传 author（缺省链
+// 落 context-bay 自己的身份，insight 不用）。上传（会话 / 运行包）用 insight 身份；
+// 备注等 viewer 标注沿旧身份 lake-viewer（git log 作者与切换到 context-bay 之前连续）。
+// cannbot 变体经 pack-cannbot 规则翻转 BRAND_GIT_IDENT（数据仓内 author 显示名与
+// cannbot 时代连续）；lake-viewer 不翻（切换前也不翻）。整行字面量是翻转规则的锚点。
+const BRAND_GIT_IDENT = { name: "context-insight", email: "insight@localhost" }
+const LAKE_VIEWER_GIT_IDENT = { name: "lake-viewer", email: "viewer@localhost" }
+
 /** framework/sourceType 是否品牌容器标识（含存量旧值读侧兼容）。 */
 function isBrandSourceType(value: string | null | undefined): boolean {
   return value === BRAND_SOURCE_TYPE || value === BRAND_SOURCE_TYPE_LEGACY
@@ -36,4 +44,4 @@ const BAY_NAME = "contextBay"
 // viewer 页显示名（首页入口按钮 + viewer 标题）
 const BAY_VIEWER_NAME = "contextBay Viewer"
 
-export { BRAND_NAME, BRAND_SLUG, BRAND_DESCRIPTION, BRAND_CONFIG_DIR_SUFFIX, BRAND_CLI_ALIAS, BRAND_SOURCE_TYPE, BRAND_SOURCE_TYPE_LEGACY, BRAND_LEGACY_CONFIG_DIRS, BAY_NAME, BAY_VIEWER_NAME, isBrandSourceType }
+export { BRAND_NAME, BRAND_SLUG, BRAND_DESCRIPTION, BRAND_CONFIG_DIR_SUFFIX, BRAND_CLI_ALIAS, BRAND_SOURCE_TYPE, BRAND_SOURCE_TYPE_LEGACY, BRAND_LEGACY_CONFIG_DIRS, BRAND_GIT_IDENT, LAKE_VIEWER_GIT_IDENT, BAY_NAME, BAY_VIEWER_NAME, isBrandSourceType }

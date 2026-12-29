@@ -25,7 +25,6 @@ function git(cmd: string, cwd: string): string {
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-cancel-it-'));
 const BARE = path.join(TMP, 'remote.git');
 const SEED = path.join(TMP, 'seed');
-const CACHE = path.join(TMP, 'cache');
 const FIXTURES = path.join(TMP, 'fixtures');
 
 execSync(`git init --bare -b main "${BARE}"`, { stdio: 'pipe' });
@@ -42,7 +41,6 @@ git('git -c user.name=seed -c user.email=seed@t commit -q -m init', SEED);
 git('git push -q origin main', SEED);
 seedLakeConfig(TMP, { address: BARE });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 
 const prisma = new PrismaClient();
 const lake = await import('../../src/lib/lake');

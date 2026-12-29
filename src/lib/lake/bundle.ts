@@ -23,12 +23,9 @@ import path from 'node:path';
 import { listBundles, materializeBundle, uploadBundleFolder, ensureLfsBootstrapForRead, type LakeRemote, type LakeBundleEntry, type UploadResult } from './mirror';
 import { defaultLakeRemote } from './remote';
 import { requirePushCredentials } from './auth';
-import { parseSubmitInfo } from './notes';
 import { extractSubmitter } from './submit-info';
 import { governText, governJsonFile, governFreeText, GovernanceError, MAX_SESSION_BYTES } from './governance';
-import { xLake } from './export';
 import { stageInsightSession, validateCategory, type SessionRow } from './index';
-import { envelopeFields } from '../shared/envelope';
 import { decompressToPlain, compressCaptureFile } from '@/lib/compression';
 import { validateBundleDir, createImportJob, getImportJob, type ImportJobState } from '@/lib/run/import-service';
 import { readRun, runsRoot, runDir } from '@/lib/run/run-store';
@@ -36,9 +33,11 @@ import { WORKFLOW_SCHEMA_FILE, type RunWorkflowData, type RunMember } from '@/li
 import { createLogger } from '@/lib/logger';
 import { StageClock, describeStages, type StageMs } from './stage-clock';
 import type { PrismaClient } from '@prisma/client';
-import { BUNDLE_MANIFEST_FILE, BUNDLE_REPORT_FILE, BUNDLE_META_FILE } from './bundle-layout';
+import { BUNDLE_MANIFEST_FILE, BUNDLE_REPORT_FILE } from './bundle-layout';
 import { getDerivedScorecard } from '@/lib/scoring';
-import type { Scorecard } from '@/lib/scoring/core/types';
+import { BRAND_GIT_IDENT } from '@/lib/branding';
+// bundle.meta.json 的合成与提交信息构造随 lake 核心搬进 context-bay（字节不变，A4 改 import）
+import { synthesizeBundleMeta, bundleCommitMessage } from 'context-bay/lake';
 
 const bundleLog = createLogger('lake-bundle');
 
@@ -54,13 +53,31 @@ export const MAX_BUNDLE_BYTES = { value: (() => {
 
 // 单会话上限复用会话侧同款常量（governance.ts，env LAKE_MAX_SESSION_MB）。
 
-export interface LakeBundleView extends LakeBundleEntry {
-  imported: boolean;
-}
+/** bundle 列表条目 = HTTP 面 action=bundle-list 的响应形状（切换到 context-bay 之前就是这样）。
+ *  库的 listBundles 自 A3 起多带 hasState / parentRunId（cbay run ls 用）——不进 insight 的
+ *  响应：15 个动作的请求 / 响应形状不变（设计稿 §5.5） */
+export type LakeBundleView = Omit<LakeBundleEntry, 'hasState' | 'parentRunId'> & { imported: boolean };
 
-/** bundle 列表（含 imported 标记：run-store 已有该 runId 即已导入）。 */
+/** bundle 列表（含 imported 标记：run-store 已有该 runId 即已导入）。逐字段挑出响应键——
+ *  库的条目以后再加键也不会悄悄漏进 HTTP 面（要加就改这里，连 UI 一起）。 */
 export function listLakeBundles(remote?: LakeRemote, root?: string): LakeBundleView[] {
-  return listBundles(remote ?? defaultLakeRemote()).map(e => ({ ...e, imported: readRun(e.runId, root) != null }));
+  return listBundles(remote ?? defaultLakeRemote()).map(e => ({
+    runId: e.runId,
+    name: e.name,
+    status: e.status,
+    exportDataComplete: e.exportDataComplete,
+    memberCount: e.memberCount,
+    sessionCount: e.sessionCount,
+    submitter: e.submitter,
+    description: e.description,
+    remark: e.remark,
+    paradigm: e.paradigm,
+    opGen: e.opGen,
+    uploadedAt: e.uploadedAt,
+    fileCount: e.fileCount,
+    commitTime: e.commitTime,
+    imported: readRun(e.runId, root) != null,
+  }));
 }
 
 // ── 成员收集：manifest 全树（含子图内层）的 session 成员 → (sessionId, location) ──
@@ -79,46 +96,8 @@ function collectSessionMembers(data: RunWorkflowData): { sessionId: string; loca
   return out;
 }
 
-/** 上传时合成 bundle.meta.json（cc-bundle-meta，x_lake 信封）：提交信息
- *  快照（与 commit message 同源同值）+ 展示快照（name/status/规模）+ opGen
- *  标注（上传表单与 session 同款必选项）。范式不入 meta——位置即身份
- *  （bundle 落 <范式>/<runId>/，列表范式由目录推导，与会话同源）。 */
-function synthesizeBundleMeta(
-  stagingBundle: string,
-  runId: string,
-  manifest: { name?: string | null },
-  reportTotals: { members?: number; session_files?: number } | null,
-  sessionCount: number,
-  description: string | null,
-  opGen?: 'success' | 'failure',
-  scorecard?: Scorecard | null,
-): void {
-  const submit = parseSubmitInfo(description);
-  const data: Record<string, unknown> = { runId, uploadedAt: new Date().toISOString() };
-  if (submit.author) data.submitter = submit.author;
-  if (submit.description) data.description = submit.description;
-  if (submit.remark) data.remark = submit.remark;
-  if (typeof manifest.name === 'string' && manifest.name) data.name = manifest.name;
-  if (sessionCount > 0) data.sessionCount = sessionCount;
-  if (reportTotals?.members != null) data.memberCount = reportTotals.members;
-  if (opGen) data.opGen = opGen;
-  const meta = scorecard?.meta;
-  if (scorecard && meta) {
-    data.scorecard = {
-      scorerVersion: meta.scorerVersion,
-      semanticUsed: meta.semanticUsed,
-      sessionCount: meta.sessionCount,
-      computedAt: scorecard.computedAt,
-      totalScore: scorecard.framework.totalScore,
-      veto: scorecard.framework.veto,
-      dimensions: scorecard.dimensions.map(d => ({ dimensionId: d.dimensionId, name: d.name, score: d.score })),
-    };
-  }
-  fs.writeFileSync(
-    path.join(stagingBundle, BUNDLE_META_FILE),
-    JSON.stringify(envelopeFields(xLake('cc-bundle-meta', data)), null, 2) + '\n',
-  );
-}
+// bundle.meta.json 的合成（cc-bundle-meta，x_lake 信封：提交信息快照 + 展示快照 + opGen
+// 标注）在 context-bay 的 synthesizeBundleMeta——原样抽出，字节不变（设计稿 §5.1）
 
 // ── 治理：jsonl 全量清洗（慢路径——bundle 会话无 cpx governed 标记）+
 // .json 深度清洗（redactInPlace 结构层）+ 复检熔断 + 大小限（压缩后字节）──
@@ -278,9 +257,11 @@ export async function uploadLakeBundle(
       .catch(() => null);
     synthesizeBundleMeta(stagingBundle, runId, stored.manifest, reportTotals, sessionCount, governedDescription, opGen, scorecard);
     clock.sync('govern', () => governStagedBundle(stagingBundle, runId));
-    // 范式行由结构化字段注入（与会话上传同款；git %s 折叠 subject，须放空行后 body）
-    const commitMessage = governedDescription.trim() + (categoryValue ? `\n\n范式: ${categoryValue}` : '') + `\n\nbundle: ${runId}`;
-    const result = await uploadBundleFolder(stagingRoot, runId, commitMessage, rem, categoryValue, clock);
+    // 范式行由结构化字段注入（与会话上传同款；git %s 折叠 subject，须放空行后 body）——
+    // 构造在 context-bay 的 bundleCommitMessage（从本文件原样抽出，字节不变）
+    const commitMessage = bundleCommitMessage(governedDescription, categoryValue, runId);
+    // 提交身份显式传 insight 自己的（库缺省是 context-bay；cannbot 变体由 pack-cannbot 翻转）
+    const result = await uploadBundleFolder(stagingRoot, runId, commitMessage, rem, categoryValue, clock, BRAND_GIT_IDENT);
     const warnings = missingSessions.map(sid => `成员会话 ${sid} 不在 insight（导入缺文件或已删除），包内缺该正文`);
     bundleLog.info('bundle upload done', { runId, submitter, category: categoryValue ?? '', opGen: opGen ?? null, redacted, unchanged: result.unchanged, sessions: sessionCount, missing: missingSessions.length, ms: Date.now() - t0 , stages: describeStages({ ...clock.stages, ...result.stages }) });
     return { ...result, runId, sessionCount, redacted, missingSessions, warnings, stages: { ...clock.stages, ...result.stages } };

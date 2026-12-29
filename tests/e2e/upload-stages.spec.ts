@@ -19,9 +19,11 @@ import { E2E_RUN_ID } from "./constants";
 import { RunWorkbenchPO } from "./support/pom/RunWorkbenchPO";
 
 const HOME = path.resolve(process.cwd(), "tmp/insight-e2e-home");
-// 服务端的数据仓配置和凭据文件在数据目录本身（见 src/lib/lake/server-config.ts 的 lakeFilesRoot）
-const CONFIG_FILE = path.join(HOME, "lake-config.json");
-const AUTH_FILE = path.join(HOME, "lake-auth.json");
+// 服务端的数据仓配置和凭据在 context-bay 的本机目录（boot-server.sh 的 CBAY_HOME=$HOME/context-bay）：
+// <CBAY_HOME>/config.json + <CBAY_HOME>/credentials/lake-auth.json
+const CBAY_HOME = path.join(HOME, "context-bay");
+const CONFIG_FILE = path.join(CBAY_HOME, "config.json");
+const AUTH_FILE = path.join(CBAY_HOME, "credentials", "lake-auth.json");
 const LAKE_TMP = path.resolve(process.cwd(), "tmp/e2e-lake-remote");
 const BARE = path.join(LAKE_TMP, "remote.git");
 const SEED = path.join(LAKE_TMP, "seed");
@@ -48,6 +50,7 @@ test.describe("数据湖上传：分阶段计时", () => {
     // 关掉 LFS（bare 仓库没有 LFS 服务）。本地路径的远端推送时不用凭据，但上传弹窗要求
     // 这个地址有一条凭据记录才不弹配置引导——写一条假的（只在测试服务器的数据目录里）
     fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true });
+    fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
     fs.writeFileSync(CONFIG_FILE, JSON.stringify({ address: BARE, branch: "main", lfs: false }) + "\n");
     fs.writeFileSync(AUTH_FILE, JSON.stringify({ remotes: { [BARE]: { username: "e2e", token: "e2e-not-a-real-token" } } }) + "\n", { mode: 0o600 });
   });

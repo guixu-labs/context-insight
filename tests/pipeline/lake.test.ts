@@ -31,7 +31,6 @@ function git(cmd: string, cwd: string): void {
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-it-'));
 const BARE = path.join(TMP, 'remote.git');
 const SEED = path.join(TMP, 'seed');
-const CACHE = path.join(TMP, 'cache');
 const FIXTURES = path.join(TMP, 'fixtures');
 
 execSync(`git init --bare -b main "${BARE}"`, { stdio: 'pipe' });
@@ -49,7 +48,6 @@ git('git push -q origin main', SEED);
 
 seedLakeConfig(TMP, { address: BARE });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 
 // ── native claude fixture：主 jsonl（含 key 各形态）+ subagents/ ──
 const SID = 'cc-lake-it-0001';

@@ -39,7 +39,6 @@ const IMPORT_IT_TIMEOUT_MS = 30_000;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-schema-it-'));
 const BARE = path.join(TMP, 'remote.git');
 const SEED = path.join(TMP, 'seed');
-const CACHE = path.join(TMP, 'cache');
 const STAGE = path.join(TMP, 'stage');
 
 execSync(`git init --bare -b main "${BARE}"`, { stdio: 'pipe' });
@@ -55,7 +54,6 @@ git('git push -q origin main', SEED);
 
 seedLakeConfig(TMP, { address: BARE });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 
 const prisma = new PrismaClient();
 const lake = await import('../../src/lib/lake');

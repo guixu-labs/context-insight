@@ -20,6 +20,7 @@ import {
 } from "./worker-db";
 // BigInt JSON 垫片：roll-up BigInt 列配套，测试进程内全局生效（见 src/lib/bigint-json.ts）
 import "../src/lib/bigint-json";
+import { wireContextBayLogger } from "../src/lib/context-bay-setup";
 
 // 测试库隔离默认值：按 worker 分片——pretest 重建 prisma/test.db 黄金模板，
 // 本 setup（随 worker 进程各跑一次）为其物化独立 prisma/test-w<id>.db。
@@ -60,6 +61,13 @@ if (workerDb.url) {
 // tmpHome）优先于本默认
 process.env.CONTEXT_INSIGHT_HOME ||= fs.mkdtempSync(path.join(os.tmpdir(), 'insight-test-home-'));
 
+// 数据仓 lake 文件根隔离默认值（A4：配置 / 凭据 / git-lfs 私有件 / 远端镜像随 context-bay
+// 住 CBAY_HOME，不再随 CONTEXT_INSIGHT_HOME）：不设此默认，任何 lake 测试都会读写真实
+// ~/.context-bay。每进程独立 tmp；显式 CBAY_HOME（lake 测试经 tests/helpers/lake-env.ts
+// 注入）优先于本默认。CBAY_HOME 不在缺省位置 = 库视作沙箱：不探测真实家目录的旧代产物、
+// 不做后台预热（与 insight 时代 CONTEXT_PROXY_DIR 重定向的语义一致）
+process.env.CBAY_HOME ||= fs.mkdtempSync(path.join(os.tmpdir(), 'insight-test-cbay-'));
+
 // 兜底守卫：绕过 pretest 的直接 vitest（`npx vitest run <file>`）显式指向
 // prisma/ 下测试库（file:./test*.db）而文件缺位（fresh clone 首跑）时，
 // SQLite 会建出无表空库、用例期才炸出难懂的 "no such table"——在这里给一条
@@ -90,6 +98,11 @@ if (!resolvedDbUrl.includes("socket_timeout=")) {
 // 会把日志写进真实 ~/.context-insight/logs/。||= 语义 = 显式设置优先（CI 想开
 // 日志设 CONTEXT_LOG=1 即可）；logger 自己的测试文件内在 beforeAll 删掉此变量
 process.env.CONTEXT_LOG ||= "0";
+
+// context-bay 库内日志接进 insight logger（与服务端 instrumentation / 命令行入口同款接线）：
+// 不接的话库日志走它默认的 stderr JSON 通道，断言「lake 链路日志落盘」的测试会漏掉
+// mirror / notes 等库内行。纯注入，CONTEXT_LOG=0 下静默
+wireContextBayLogger();
 
 const prisma = new PrismaClient();
 

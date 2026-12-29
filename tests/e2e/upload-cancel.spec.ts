@@ -19,8 +19,10 @@ import { E2E_RUN_ID, BASE_URL } from "./constants";
 import { RunWorkbenchPO } from "./support/pom/RunWorkbenchPO";
 
 const HOME = path.resolve(process.cwd(), "tmp/insight-e2e-home");
-const CONFIG_FILE = path.join(HOME, "lake-config.json");
-const AUTH_FILE = path.join(HOME, "lake-auth.json");
+// 服务端的数据仓配置和凭据在 context-bay 的本机目录（boot-server.sh 的 CBAY_HOME=$HOME/context-bay）
+const CBAY_HOME = path.join(HOME, "context-bay");
+const CONFIG_FILE = path.join(CBAY_HOME, "config.json");
+const AUTH_FILE = path.join(CBAY_HOME, "credentials", "lake-auth.json");
 const LAKE_TMP = path.resolve(process.cwd(), "tmp/e2e-lake-remote");
 const BARE = path.join(LAKE_TMP, "remote.git");
 const SEED = path.join(LAKE_TMP, "seed");
@@ -59,6 +61,7 @@ test.describe("数据湖上传：进度与取消", () => {
     git("git -c user.name=seed -c user.email=seed@t commit -q -m init", SEED);
     git("git push -q origin main", SEED);
     fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true });
+    fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
     fs.writeFileSync(CONFIG_FILE, JSON.stringify({ address: BARE, branch: "main", lfs: false }) + "\n");
     fs.writeFileSync(AUTH_FILE, JSON.stringify({ remotes: { [BARE]: { username: "e2e", token: "e2e-not-a-real-token" } } }) + "\n", { mode: 0o600 });
   });

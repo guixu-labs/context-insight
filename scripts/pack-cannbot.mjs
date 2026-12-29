@@ -73,8 +73,10 @@ const GLOBAL_RULES = [
   { find: 'context-mate-agent', replace: 'cannbot-mate-agent', minHits: 1 },
   // 导出文件名前缀还原（用户可见文件名属品牌面；导入侧另有内容级探测兜底）
   { find: 'context_session_', replace: 'cannbot_session_', minHits: 2 },
-  // lake git 机器提交身份还原（数据仓内 author 显示名与 cannbot 时代连续）
-  { find: 'user.name=context-insight', replace: 'user.name=cannbot-insight', minHits: 2 },
+  // lake git 机器提交身份还原（数据仓内 author 显示名与 cannbot 时代连续）：身份常量
+  // 在 branding.ts 的 BRAND_GIT_IDENT（库调用显式传 author，A4）；整行字面量是锚点——
+  // 不能只锚 "context-insight"（那是 BRAND_SOURCE_TYPE 数据格式契约，刻意不翻）
+  { find: '{ name: "context-insight", email: "insight@localhost" }', replace: '{ name: "cannbot-insight", email: "insight@localhost" }', minHits: 1 },
 ]
 
 // 文档规则（*.md：README / docs / prompts —— 面向 cannbot 包用户，包名与按钮名全部翻转；

@@ -125,8 +125,9 @@ describe('cannbot 品牌变体打包（pack-cannbot.mjs）', () => {
 
   it('CLI bundle 实跑：--version 输出 CANNBot-Insight 品牌串', () => {
     fs.symlinkSync(path.join(PKG_DIR, 'node_modules'), path.join(extracted, 'node_modules'), 'dir')
+    // HOME 指进临时目录：变体 CLI 的品牌目录是 ~/.cannbot-insight，不能碰开发机真实家目录
     const r = spawnSync(process.execPath, ['dist/cli.mjs', '--version'], {
-      cwd: extracted, encoding: 'utf8', timeout: 60_000,
+      cwd: extracted, encoding: 'utf8', timeout: 60_000, env: { ...process.env, HOME: path.join(tmpRoot, 'home') },
     })
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout.trim()).toBe(`CANNBot-Insight v${VERSION}`)
@@ -137,12 +138,28 @@ describe('cannbot 品牌变体打包（pack-cannbot.mjs）', () => {
     expect(leaks, `品牌泄漏:\n${leaks.join('\n')}`).toEqual([])
   })
 
-  it('格式契约保留：source type / x_lake 命名空间 / env·目录品牌还原', () => {
+  it('格式契约保留：source type / x_lake 命名空间 / env·目录品牌还原', async () => {
     // 数据格式契约：两品牌数据互通靠它们，变体不翻
     expect(read('src/lib/branding.ts')).toContain('BRAND_SOURCE_TYPE = "context-insight"')
-    expect(read('src/lib/shared/envelope.ts')).toContain('x_lake')
+    // x_lake 单轨读写契约随信封实现搬进 context-bay 包（A4）；insight 侧只剩一行转出——
+    // 变体里转出的是同一份库，这里对它做行为断言（而不是扫已不存在的本地源码）
+    expect(read('src/lib/shared/envelope.ts')).toContain(`from "context-bay/shared/envelope"`)
+    const envelope = await import('context-bay/shared/envelope')
+    expect(envelope.ENVELOPE_KEY).toBe('x_lake')
+    expect(Object.keys(envelope.envelopeFields({ schema: 's', version: 1, data: {} }))).toEqual(['x_lake'])
     // 品牌面还原：老用户的目录 / env 习惯延续
     expect(read('bin/cannbot-insight.mjs')).toContain("'.cannbot-insight'")
     expect(read('bin/cannbot-insight.mjs')).toContain('CANNBOT_INSIGHT_HOME')
+  })
+
+  it('数据仓提交身份还原：BRAND_GIT_IDENT 翻成 cannbot-insight（数据格式标识不翻）', () => {
+    const branding = read('src/lib/branding.ts')
+    expect(branding).toContain('{ name: "cannbot-insight", email: "insight@localhost" }')
+    expect(branding).not.toContain('{ name: "context-insight", email: "insight@localhost" }')
+    // viewer 标注身份不翻（切换到 context-bay 之前也不翻）
+    expect(branding).toContain('{ name: "lake-viewer", email: "viewer@localhost" }')
+    // 上传链路（服务端）把身份显式传给库——翻转后的常量就是数据仓里 commit 的 author
+    expect(read('src/lib/lake/index.ts')).toContain('uploadFolder(stagingDir, sid, commitMessage, rem, categoryValue, baseline, recording, clock, BRAND_GIT_IDENT)')
+    expect(read('src/lib/lake/bundle.ts')).toContain('uploadBundleFolder(stagingRoot, runId, commitMessage, rem, categoryValue, clock, BRAND_GIT_IDENT)')
   })
 })

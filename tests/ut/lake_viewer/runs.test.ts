@@ -22,7 +22,6 @@ import { seedLakeConfig, switchLakeConfig } from '../../helpers/lake-env';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-viewer-runs-'));
 seedLakeConfig(TMP, { address: path.join(TMP, 'lake.git') });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_VIEWER_CACHE_DIR = path.join(TMP, 'cache');
 process.env.SCORING_DATA_DIR = path.join(TMP, 'scorecards');
 
 const seededIds: string[] = [];

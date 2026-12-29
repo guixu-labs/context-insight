@@ -30,7 +30,6 @@ import { seedLakeConfig, switchLakeConfig } from '../helpers/lake-env';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-lfs-it-'));
 const BARE = path.join(TMP, 'remote.git');
 const SEED = path.join(TMP, 'seed');
-const CACHE = path.join(TMP, 'cache');
 const FIXTURES = path.join(TMP, 'fixtures');
 
 const NEW_SID = 'ses_lfsnew01ffeetestAA';
@@ -65,7 +64,6 @@ git('git push --no-verify -q origin main', SEED);
 
 seedLakeConfig(TMP, { address: BARE });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 
 // ── 真实会话 fixture（两份，content 相同、sid 不同）──
 const FIXTURE_LINES = [
@@ -117,7 +115,6 @@ afterAll(async () => {
   // 生效，晚于本文件的残留）→ 指向死目录导致其镜像操作随机失败。清键防泄。
   delete process.env.LAKE_REMOTE_URL;
   delete process.env.LAKE_PUSH_URL;
-  delete process.env.LAKE_CACHE_DIR;
   await prisma.session.deleteMany({ where: { taskId: { in: [NEW_SID, POISON_SID] } } }).catch(() => {});
   await prisma.$disconnect();
   fs.rmSync(TMP, { recursive: true, force: true });

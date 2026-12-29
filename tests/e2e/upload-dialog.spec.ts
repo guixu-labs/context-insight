@@ -9,7 +9,7 @@
 // 上传到 contextBay 对话框（run 头部的常驻药丸 → UploadDialog）：未配置
 // 配置先行（先弹「连接数据仓」引导）、引导取消后表单字段契约（提交人 /
 // 内容描述 / 任务结果）与取消出口。只锁开合与字段在场，不发起真实上传
-// （远端仓依赖不属于 E2E 被测面；boot server 无 lake-config.json = 未配置
+// （远端仓依赖不属于 E2E 被测面；boot server 无 CBAY_HOME/config.json = 未配置
 // 态，正是配置先行的被测场景）。语料 = minidemo01。
 
 import { expect, test } from "./fixtures";

@@ -29,7 +29,6 @@ function git(cmd: string, cwd: string): string {
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lake-paradigm-it-'));
 const BARE = path.join(TMP, 'remote.git');
 const SEED = path.join(TMP, 'seed');
-const CACHE = path.join(TMP, 'cache');
 const FIXTURES = path.join(TMP, 'fixtures');
 
 // 范式目录注册表快照：三个顶层目录（模拟数据仓侧新建；insight 动态发现）
@@ -50,7 +49,6 @@ git('git push -q origin main', SEED);
 
 seedLakeConfig(TMP, { address: BARE });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = CACHE;
 
 const prisma = new PrismaClient();
 

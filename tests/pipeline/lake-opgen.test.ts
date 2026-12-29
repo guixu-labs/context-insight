@@ -44,7 +44,6 @@ git('git push -q origin main', SEED);
 
 seedLakeConfig(TMP, { address: BARE });
 process.env.LAKE_LFS = '0';
-process.env.LAKE_CACHE_DIR = path.join(TMP, 'cache');
 
 // 标注会话 A（成功）/ B（失败）的 fixture：wire 捕获形态 jsonl（直传源文件，
 // 落裸 <sid>/ 主位——同 sid 双记录 IT 后原生 claude 行会上传到 <sid>.native/）
