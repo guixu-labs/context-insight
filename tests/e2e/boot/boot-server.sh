@@ -46,6 +46,10 @@ export CONTEXT_INSIGHT_HOME="$E2E_HOME"
 export CBAY_HOME="$E2E_HOME/context-bay"
 export CONTEXT_LOG=0
 export CONTEXT_LOG_FILE=0
+# contextbay-viewer 的地址（V2：数据仓浏览移到 viewer，insight 侧只跳转）：指到非缺省值，
+# lake-viewer.spec 据此断言跳转目标读的是这个环境变量（tests/e2e/constants.ts E2E_VIEWER_URL
+# 同值）；viewer 本身不在 e2e 里起
+export VIEWER_URL="http://127.0.0.1:21277"
 # 构建产物隔离（next.config.ts 按此 env 分流 distDir）：构建与起服都必须带
 export INSIGHT_DIST_DIR=".next-e2e"
 

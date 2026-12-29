@@ -25,7 +25,7 @@ import { serverLakeConfigStatus, type LakeTokenReason } from "@/lib/lake-token-p
 import { LakeTokenDialog } from "@/components/LakeTokenDialog";
 import { HEADER_PILL_TINTED } from "@/components/layout/header-actions";
 import { saveImportHistory, type ImportHistoryEntry } from "@/components/ImportHistory";
-import { lakeErrorMessage } from "@/components/ingest/lake-ui";
+import { lakeErrorMessage, importResultMessage } from "@/components/ingest/lake-ui";
 import type { DirEntry } from "@/components/ingest/browse";
 import { IMPORT_SOURCES_UI } from "@/lib/ingest/adapters/import-ui";
 import { ASSET_KINDS } from "@/lib/collection/registry";
@@ -93,14 +93,6 @@ interface UnifiedImportItem {
   message?: string | null;
   framework?: string | null;
   version?: string | null;
-}
-
-// imported:false has three distinct causes — label them accurately instead of
-// blanket "Already exists" (which hid file-missing behind an exists message)
-function importResultMessage(data: { imported?: boolean; reason?: string; error?: string }): string {
-  if (data.imported) return data.reason === "imported-empty" ? "Imported (empty capture — turns appear via refresh)" : "Imported";
-  if (data.reason === "no-interactions") return "No parseable records (empty or unrecognized file)";
-  return "Already exists (merged)";
 }
 
 /** preview 归属匹配：id 相等且记录类一致（本地导入双方均无 recording）——

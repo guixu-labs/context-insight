@@ -11,8 +11,7 @@
 // 加载态契约 IT：异步取数界面在数据在途窗口必须呈现可见加载动效（role=status
 // 播报 + 动效），禁止半空内容裸奔——锁三个代表面：
 // ① ui/loading 原语本体；② run 工作台自取数 tab（Skills/Context）；
-// ③ 数据仓视图（远端连接窗口：侧栏同形骨架 + 内容区 LoadState，深链直入
-// paradigm 也走同一加载态）。
+// ③ /import 深链消费页（数据仓配置检查 / 导入在途 → LoadState）。
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -20,17 +19,16 @@ import { act } from 'react'
 import { LoadState, BreathCards, Spinner } from '@/components/ui/loading'
 import { RunSkillsTab } from '@/components/run/RunSkillsTab'
 import { RunContextTab } from '@/components/run/RunContextTab'
-import { LakeSourceView } from '@/components/collection/LakeSourceView'
+import { ImportDeepLink } from '@/components/collection/ImportDeepLink'
 import { SessionBlock, SubagentLaneView, toLaneDisplayTurn, type TurnsNodeSession } from '@/components/run/RunTurnsNodes'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root | null = null
 
-// 稳定实例（hoisted）：useSearchParams 每渲染返回同一引用，否则 filters
-// memo 失稳 → 取数 effect 无限重跑（真实 Next 全程缓存同一实例）
+// 稳定实例（hoisted）：useSearchParams 每渲染返回同一引用（真实 Next 全程缓存同一实例）
 const h = vi.hoisted(() => ({
-  search: new URLSearchParams('paradigm=alpha'),
+  search: new URLSearchParams(''),
   router: { push: () => {}, replace: () => {}, back: () => {}, refresh: () => {} },
 }))
 
@@ -39,24 +37,9 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => h.search,
 }))
 
-// fetch 路由：lake action 集按 action 分发，响应器可切换 pending → resolved
-const json = (data: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } }))
+// fetch 路由：数据在途 = 永不返回的 pending（本文件只锁「在途窗口」的呈现）
 const pending = () => new Promise<Response>(() => {})
-const responders: Record<string, () => Promise<Response>> = {
-  'paradigm-summary': pending,
-  'lake-runs': pending,
-  'bundle-list': pending,
-}
-;(globalThis as { fetch: typeof fetch }).fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-  const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-  if (url.includes('/api/ingest/lake')) {
-    let body: { action?: string } | null = null
-    try { body = init?.body ? JSON.parse(String(init.body)) : null } catch { /* 非 JSON body */ }
-    const r = responders[body?.action ?? '']
-    if (r) return r()
-  }
-  return pending()
-}) as typeof fetch
+;(globalThis as { fetch: typeof fetch }).fetch = (() => pending()) as typeof fetch
 
 afterEach(() => {
   act(() => root?.unmount())
@@ -275,26 +258,42 @@ describe('Turns 会话块首次装载门', () => {
   })
 })
 
-describe('数据仓视图远端连接窗口', () => {
-  it('深链 paradigm：清单/运行均在途 → 侧栏骨架 + 内容区「正在连接数据湖」LoadState', async () => {
-    await mount(createElement(LakeSourceView))
+describe('/import 深链消费页在途窗口', () => {
+  it('数据仓配置检查在途 → LoadState 播报「正在检查数据仓配置」，不出错误文案', async () => {
+    await mount(createElement(ImportDeepLink, { target: { kind: 'session', sid: 'dl-pending-01', recording: 'capture' } }))
 
-    const statuses = [...document.querySelectorAll('[role="status"]')]
-    expect(statuses.some(s => s.textContent?.includes('正在连接数据湖'))).toBe(true)
-    expect(document.body.textContent).toContain('连接数据仓中…')
-    // 侧栏：清单在途 → 目录按钮未出现（骨架占位在场）
-    expect(document.querySelectorAll('aside nav button').length).toBe(0)
-    expect(document.querySelector('aside [role="status"]')).not.toBeNull()
+    const status = document.querySelector('[role="status"]')
+    expect(status?.textContent).toContain('正在检查数据仓配置')
+    expect(status?.querySelector('.load-breathe')).not.toBeNull()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
   })
 
-  it('数据落地 → 连接态让位（LoadState 撤场，空目录文案呈现）', async () => {
-    responders['paradigm-summary'] = () => json({ items: [{ name: 'alpha', runCount: 0, hasBaseline: false }] })
-    responders['lake-runs'] = () => json({ paradigm: 'alpha', total: 0, baselineSid: null, insightReachable: true, facets: { frameworks: [], ccVersions: [] }, items: [] })
-    responders['bundle-list'] = () => json({ items: [] })
-    await mount(createElement(LakeSourceView))
+  it('配置已就绪 → 确认卡；点「导入」后会话导入在途 → LoadState 播报「正在从数据仓导入会话…」', async () => {
+    // 只有配置探针应答（已配置）；导入请求保持 pending
+    const base = (globalThis as { fetch: typeof fetch }).fetch
+    ;(globalThis as { fetch: typeof fetch }).fetch = ((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.startsWith('/api/settings/lake-config')) {
+        return Promise.resolve(new Response(JSON.stringify({ configured: true, address: '/tmp/lake.git', branch: 'main' }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      }
+      return pending()
+    }) as typeof fetch
+    try {
+      await mount(createElement(ImportDeepLink, { target: { kind: 'session', sid: 'dl-pending-02', recording: 'native' } }))
+      // 深链页先确认后写：预检通过出确认卡（不在途、无 LoadState 播报）
+      const card = document.querySelector('[data-testid="import-deeplink-confirm"]')
+      expect(card).not.toBeNull()
+      expect(document.querySelector('[role="status"]')).toBeNull()
+      const btn = card!.querySelector('button')!
+      await act(async () => { btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+      await flush()
+    } finally {
+      ;(globalThis as { fetch: typeof fetch }).fetch = base
+    }
 
-    expect(document.body.textContent).not.toContain('正在连接数据湖')
-    expect(document.body.textContent).toContain('该目录暂无会话与 Run 包')
-    expect(document.querySelector('aside nav button')?.textContent).toContain('alpha')
+    const status = document.querySelector('[role="status"]')
+    expect(status?.textContent).toContain('正在从数据仓导入会话')
+    expect(status?.querySelector('.load-breathe')).not.toBeNull()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
   })
 })

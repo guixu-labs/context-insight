@@ -15,6 +15,7 @@
 
 export { AppLink } from "./AppLink";
 export { BACK_TARGET, beginNavigation, sameLocation } from "./navigation-state";
+export { LakeViewerNavItem } from "./LakeViewerNavItem";
 export { NavItem, type NavIconName } from "./NavItem";
 export { PageStage, StageChrome, usePageStage } from "./PageStage";
 export { PageTransition } from "./PageTransition";

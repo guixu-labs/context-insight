@@ -65,41 +65,6 @@ function HomeSkeleton() {
   );
 }
 
-function LakeSkeleton() {
-  return (
-    <div className="flex h-full flex-col px-6 py-5">
-      <div className={cn(CARD, "flex min-h-0 flex-1 overflow-hidden")}>
-        <div className="w-60 shrink-0 border-r border-foreground/[0.06] p-3">
-          <Block className="h-9 w-full ring-1 ring-foreground/[0.06]" />
-          <div className="mt-6 space-y-4 px-2">
-            {Array.from({ length: 9 }, (_, i) => (
-              <Block key={i} className="h-3.5" delay={i * 60} style={{ width: `${78 - (i % 3) * 14}%` }} />
-            ))}
-          </div>
-        </div>
-        <div className="min-w-0 flex-1 p-4">
-          <div className="flex items-center gap-4 border-b border-foreground/[0.06] pb-3">
-            <Block className="h-3 w-24" />
-            <Block className="h-3 w-16" delay={60} />
-            <Block className="h-3 w-20" delay={120} />
-            <Block className="ml-auto h-3 w-14" delay={180} />
-          </div>
-          <div className="divide-y divide-foreground/[0.06]">
-            {Array.from({ length: 11 }, (_, i) => (
-              <div key={i} className="flex items-center gap-4 py-3">
-                <Block className="h-3 w-52" delay={i * 50} />
-                <Block className="h-3 w-16" delay={i * 50 + 30} />
-                <Block className="h-3 w-12" delay={i * 50 + 60} />
-                <Block className="ml-auto h-6 w-20 rounded-full ring-1 ring-foreground/[0.06]" delay={i * 50 + 90} />
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function SettingsSection({ fields, buttons }: { fields: number; buttons?: boolean }) {
   return (
     <div className="flex flex-col gap-4">
@@ -141,12 +106,8 @@ function SettingsSkeleton() {
 /** 要去的地址对应哪一份骨架；会话工作台、对比页等没有骨架的返回 null（当前内容保持退后的样子） */
 export function pageSkeletonFor(target: string | null): ReactNode {
   if (!target) return null;
-  const mark = target.indexOf('?');
-  const path = mark < 0 ? target : target.slice(0, mark);
-  const query = mark < 0 ? '' : target.slice(mark + 1);
+  const path = target.split('?', 1)[0];
   if (path === '/settings') return <SettingsSkeleton />;
-  if (path === '/') {
-    return new URLSearchParams(query).get('src') === 'lake' ? <LakeSkeleton /> : <HomeSkeleton />;
-  }
+  if (path === '/') return <HomeSkeleton />;
   return null;
 }

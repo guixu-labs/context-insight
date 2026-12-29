@@ -13,7 +13,9 @@ import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import { Toaster } from "sonner";
 import { NoticeHudHost } from "@/components/NoticeHud";
+import { ViewerUrlProvider } from "@/components/layout/ViewerUrlProvider";
 import { PageTransition } from "@/components/layout/navigation";
+import { viewerUrl } from "@/lib/viewer-url";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -32,12 +34,16 @@ export default function RootLayout({
       className={`${GeistSans.variable} ${GeistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <Suspense>
-          <PageTransition />
-        </Suspense>
-        {children}
-        <Toaster position="bottom-right" richColors closeButton />
-        <NoticeHudHost />
+        {/* contextbay-viewer 地址在这里读（根布局恒为服务端组件：VIEWER_URL 只存在于
+            服务端进程环境），经 context 交给侧栏「数据仓」入口等客户端组件 */}
+        <ViewerUrlProvider url={viewerUrl()}>
+          <Suspense>
+            <PageTransition />
+          </Suspense>
+          {children}
+          <Toaster position="bottom-right" richColors closeButton />
+          <NoticeHudHost />
+        </ViewerUrlProvider>
       </body>
     </html>
   );

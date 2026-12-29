@@ -67,3 +67,9 @@ export const AUTOREFRESH_SESSION_ID = "claude-autorefresh-base";
 
 /** 播种产出的 run id（mini-bundle/workflow.json 的 id 字段）。 */
 export const E2E_RUN_ID = "minidemo01";
+
+/** 被测服务跳转 contextbay-viewer 用的地址（V2：数据仓浏览移到 viewer）。boot-server.sh
+ *  把 VIEWER_URL 指到这个非缺省值——lake-viewer.spec 据此断言页头 / 侧栏 / 旧路由三处
+ *  跳转读的是环境变量，不是写死的缺省 http://127.0.0.1:21027。viewer 本身不在 e2e 里起
+ *  （端口刻意避开 insight 21025 / e2e 21100 / test:report 21031 / viewer 缺省 21027）。 */
+export const E2E_VIEWER_URL = "http://127.0.0.1:21277";

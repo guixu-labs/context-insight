@@ -9,13 +9,15 @@
 // 统一工作台首页（design: docs/design/unified-workbench/design.md §3）。
 // 会话 + run 单表混排（list-service 单点，隔离闸内聚）；单一「导入」入口
 // （ImportDialog 统一向导：选择即类型——本地双绿直导 / 数据仓目录注册表）。
+// 数据仓（lake）的浏览 UI 不再内嵌（设计稿 §6.3，V2）：页头与侧栏的「数据仓」入口
+// 跳转到 contextbay-viewer（VIEWER_URL 可配，见 lib/viewer-url）；旧的数据源切换参数
+// （首页 URL 的 src 参数取 lake 值）不再有语义——带它的地址照常渲染本地工作台。
 
 import { Suspense } from 'react';
 import { AppLink as Link } from '@/components/layout/navigation';
 import { Metric, MetricCards, MetricPending } from '@/components/MetricCards';
 import { AssetList } from '@/components/collection/AssetList';
 import { ImportDialog } from '@/components/collection/ImportDialog';
-import { LakeSourceView } from '@/components/collection/LakeSourceView';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { AppShell } from '@/components/layout/AppShell';
 import { HEADER_PILL_TINTED } from '@/components/layout/header-actions';
@@ -25,7 +27,8 @@ import { prisma } from '@/lib/db';
 import { normalizeAssetPaging, queryAssetList, assetSummary } from '@/lib/collection/list-service';
 import { pageSessionErrorTotal } from '@/lib/collection/session-asset';
 import type { AssetKindFilter } from '@/lib/collection/types';
-import { ArrowLeftIcon, EyeIcon, SettingsIcon } from 'lucide-react';
+import { viewerUrl } from '@/lib/viewer-url';
+import { EyeIcon, SettingsIcon } from 'lucide-react';
 
 /** Errors 格：当前页资产的失败数。逐个会话统计可能要一会儿，单独放在
  *  Suspense 里，不拖住整页。 */
@@ -37,56 +40,9 @@ async function PageErrors({ rowIds }: { rowIds: string[] }) {
 export default async function Home({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; pageSize?: string; isSubagent?: string; user?: string; q?: string; kind?: string; src?: string }>;
+  searchParams: Promise<{ page?: string; pageSize?: string; isSubagent?: string; user?: string; q?: string; kind?: string }>;
 }) {
   const params = await searchParams;
-  // 数据源切换（design §5）：本地洞察库（缺省）↔ 数据仓（?src=lake）——同一
-  // 工作台内的两个数据源视图，URL 镜像
-  const isLakeSource = params.src === 'lake';
-
-  if (isLakeSource) {
-    return (
-      <AppShell
-        active="lake"
-        toolbar={
-          <AppHeader
-            title="数据仓"
-            actions={
-              <>
-                <ImportDialog />
-                <Link href="/" className={HEADER_PILL_TINTED}>
-                  <ArrowLeftIcon className="size-4 text-muted-foreground" />
-                  本地洞察库
-                </Link>
-                <Link href="/settings" className={`${HEADER_PILL_TINTED} lg:hidden`}>
-                  <SettingsIcon className="size-4 text-muted-foreground" />
-                  Settings
-                </Link>
-              </>
-            }
-          />
-        }
-        statusBar={
-          <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t border-border/40 bg-card/30 px-4 text-[11px] text-muted-foreground">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="flex items-center gap-1.5 whitespace-nowrap">
-                <span className="size-1.5 rounded-full bg-emerald-500" />
-                数据仓 · Lake
-              </span>
-              <span className="hidden text-muted-foreground/60 sm:inline">{BAY_VIEWER_NAME}</span>
-            </div>
-            <span className="whitespace-nowrap text-muted-foreground/60">{VERSION_DISPLAY}</span>
-          </footer>
-        }
-      >
-        <div className="mx-auto w-full max-w-7xl px-6 py-8">
-          <Suspense fallback={<div className="flex h-[60vh] items-center justify-center text-sm text-muted-foreground">加载中…</div>}>
-            <LakeSourceView />
-          </Suspense>
-        </div>
-      </AppShell>
-    );
-  }
 
   // 分页参数的读法与 /api/observe/data 同一处：不是数字或越界时落到默认值
   const { page, pageSize } = normalizeAssetPaging({ page: params.page, pageSize: params.pageSize });
@@ -120,10 +76,11 @@ export default async function Home({
           actions={
             <>
               <ImportDialog />
-              <Link href="/?src=lake" className={`${HEADER_PILL_TINTED} lg:hidden`}>
+              {/* 数据仓浏览在 contextbay-viewer（站外，新标签页）；窄屏页头入口 */}
+              <a href={viewerUrl()} target="_blank" rel="noreferrer" className={`${HEADER_PILL_TINTED} lg:hidden`}>
                 <EyeIcon className="size-4 text-muted-foreground" />
                 {BAY_VIEWER_NAME}
-              </Link>
+              </a>
               <Link href="/settings" className={`${HEADER_PILL_TINTED} lg:hidden`}>
                 <SettingsIcon className="size-4 text-muted-foreground" />
                 Settings

@@ -32,6 +32,7 @@ export function NavItem({
   active,
   badge,
   iconOnly = false,
+  external = false,
 }: {
   icon: NavIconName;
   label: string;
@@ -41,22 +42,21 @@ export function NavItem({
   badge?: number;
   /** 只显示图标的入口（侧栏底部的设置） */
   iconOnly?: boolean;
+  /** 站外链接（如 contextbay-viewer）：新标签页打开，不走站内跳转的进行中提示 */
+  external?: boolean;
 }) {
-  const opening = isNavigationTarget(useNavigation(), href);
+  const navigation = useNavigation();
+  const opening = !external && isNavigationTarget(navigation, href);
   const Icon = NAV_ICONS[icon];
-  return (
-    <AppLink
-      href={href}
-      title={iconOnly ? label : undefined}
-      aria-label={iconOnly ? label : undefined}
-      className={cn(
-        "flex items-center transition-colors duration-200",
-        iconOnly ? "size-8 justify-center rounded-lg" : "h-9 gap-2.5 rounded-lg px-3 text-sm",
-        active || opening
-          ? "bg-emerald-500/[0.09] font-medium text-emerald-700 dark:text-emerald-300"
-          : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
-      )}
-    >
+  const className = cn(
+    "flex items-center transition-colors duration-200",
+    iconOnly ? "size-8 justify-center rounded-lg" : "h-9 gap-2.5 rounded-lg px-3 text-sm",
+    active || opening
+      ? "bg-emerald-500/[0.09] font-medium text-emerald-700 dark:text-emerald-300"
+      : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+  );
+  const content = (
+    <>
       {opening ? <NavSpinner /> : <Icon className="size-4 shrink-0" />}
       {!iconOnly && (
         <>
@@ -66,6 +66,23 @@ export function NavItem({
           )}
         </>
       )}
+    </>
+  );
+  if (external) {
+    return (
+      <a href={href} target="_blank" rel="noreferrer" title={iconOnly ? label : undefined} aria-label={iconOnly ? label : undefined} className={className}>
+        {content}
+      </a>
+    );
+  }
+  return (
+    <AppLink
+      href={href}
+      title={iconOnly ? label : undefined}
+      aria-label={iconOnly ? label : undefined}
+      className={className}
+    >
+      {content}
     </AppLink>
   );
 }

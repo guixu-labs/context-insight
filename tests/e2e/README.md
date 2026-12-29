@@ -50,6 +50,11 @@ tests/e2e/
 ├── score-tab.spec.ts         Score：六维雷达/维度卡/成员切换/评分导出钮
 ├── recycle-bin.spec.ts       回收站全旅程：删除→回收站→恢复回流（自包一次性夹具）
 ├── upload-dialog.spec.ts     上传对话框：字段在场/取消可关
+├── lake-viewer.spec.ts       数据仓浏览移到 contextbay-viewer（V2）：页头/侧栏「数据仓」入口 = 新标签页打开
+│                             VIEWER_URL（那个地址上是本文件起的占位页）、/lake_viewer → 307、
+│                             旧的内嵌视图地址（首页 src 参数指向 lake）照常是本地工作台；
+│                             /import 深链消费：先确认后写（加载零写请求，点「导入」才发 POST；
+│                             真裸仓会话导入 → 跳运行页；运行包/失败/缺参数走 page.route 定点应答）
 └── offline-export.spec.ts    离线 HTML 导出：下载 + file:// 往返离线内核起播
 ```
 
@@ -63,6 +68,7 @@ tests/e2e/
 | 日志 | `CONTEXT_LOG=0`（不写用户日志目录） |
 | 启动器 | **不用 `./start.sh`**——它会杀本仓所有自家 next 实例（含用户在用的 21025）、写端口登记、装代理、开浏览器 |
 | 构建产物 | `INSIGHT_DIST_DIR=.next-e2e`（next.config.ts 按该 env 分流 distDir）——E2E 构建与生产 `.next` 物理隔离，与运行中实例并行安全 |
+| viewer 跳转 | `VIEWER_URL=http://127.0.0.1:21277`（`tests/e2e/constants.ts` 的 `E2E_VIEWER_URL` 同值）：被测服务的「数据仓」入口与 `/lake_viewer` 都指到它——用非缺省值证明跳转目标读的是环境变量；那个端口上是 `lake-viewer.spec.ts` 自起的占位页（真 viewer 不在 e2e 里起） |
 
 构建产物隔离的前科：共享 `.next` 时门禁构建重写产物，运行中实例内存里仍是
 启动时预载的旧模块（Next 16 全量预载路由 + Turbopack「先到的工厂赢」），

@@ -420,7 +420,7 @@ function SessionUploadBody({ open, onOpenChange, target, onUploadStart, onResult
 
   async function handleUpload() {
     if (!target) return
-    // 未配置预检（与 ImportDialog 同款）：服务端 lake-config.json 未配 →
+    // 未配置预检（与 ImportDialog 同款）：服务端 ~/.context-bay/config.json 未配 →
     // 弹引导；已配则请求不带 config（服务端单源解析）
     const server = await serverLakeConfigStatus()
     if (!server.configured) {

@@ -41,7 +41,8 @@ function isBrandSourceType(value: string | null | undefined): boolean {
 // 数据湖显示名：context 主体用 "contextBay"，cannbot 变体经 pack-cannbot 翻转为 "CANNbay"
 const BAY_NAME = "contextBay"
 
-// viewer 页显示名（首页入口按钮 + viewer 标题）
+// viewer 显示名（首页页头「数据仓」入口按钮的文案；viewer 本体是 context-bay 仓的
+// apps/viewer，V2 起 insight 只跳转、不再内嵌它的界面）
 const BAY_VIEWER_NAME = "contextBay Viewer"
 
 export { BRAND_NAME, BRAND_SLUG, BRAND_DESCRIPTION, BRAND_CONFIG_DIR_SUFFIX, BRAND_CLI_ALIAS, BRAND_SOURCE_TYPE, BRAND_SOURCE_TYPE_LEGACY, BRAND_LEGACY_CONFIG_DIRS, BRAND_GIT_IDENT, LAKE_VIEWER_GIT_IDENT, BAY_NAME, BAY_VIEWER_NAME, isBrandSourceType }

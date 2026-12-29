@@ -33,12 +33,12 @@ function idle(): void {
 describe("sameLocation", () => {
   it("路径和查询参数相同才算同一页；参数顺序、锚点、转义写法不影响", () => {
     expect(sameLocation("/run/a", "/run/a")).toBe(true);
-    expect(sameLocation("/?src=lake", "/?src=lake")).toBe(true);
+    expect(sameLocation("/?kind=run", "/?kind=run")).toBe(true);
     expect(sameLocation("/?a=1&b=2", "/?b=2&a=1")).toBe(true);
     expect(sameLocation("/settings#top", "/settings")).toBe(true);
     expect(sameLocation("/run/a%20b", "/run/a b")).toBe(true);
     expect(sameLocation("/run/a", "/run/b")).toBe(false);
-    expect(sameLocation("/", "/?src=lake")).toBe(false);
+    expect(sameLocation("/", "/?kind=run")).toBe(false);
     expect(sameLocation("/?a=1", "/?a=2")).toBe(false);
   });
 });

@@ -9,10 +9,10 @@
 // 工作台外壳（IDE 形态）：视口即应用——整窗不滚动（h-dvh overflow-hidden），
 // 内部面板各自滚动。骨架 = 左侧导航栏 + 主列（工具栏 / 内容滚动区 / 可选
 // 底部折叠面板 / 状态栏）。DOM 上主列在侧栏之前（flex order 侧栏归位左侧），
-// 保证顶栏回链/入口仍是文档流首匹配（IT 语义：Viewer / 本地洞察库 / Settings）。
+// 保证顶栏回链/入口仍是文档流首匹配（IT 语义：Viewer / Settings）。
 
 import type { ReactNode } from 'react'
-import { NavItem, PageStage, StageChrome } from '@/components/layout/navigation'
+import { LakeViewerNavItem, NavItem, PageStage, StageChrome } from '@/components/layout/navigation'
 import { BRAND_NAME } from '@/lib/branding'
 import { BrandMark } from '@/components/BrandMark'
 import { RecycleBin } from '@/components/RecycleBin'
@@ -33,7 +33,7 @@ export function AppShell({
   statusBar,
   children,
 }: {
-  active: 'assets' | 'lake' | 'settings'
+  active: 'assets' | 'settings'
   /** 资产库导航角标（独立会话 + run 总量） */
   assetBadge?: number
   /** 工具栏（AppHeader：标题 + 动作位，固定 chrome 不滚动） */
@@ -67,7 +67,8 @@ export function AppShell({
           <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
             <NavSection label="Workbench">
               <NavItem active={active === 'assets'} icon="assets" label="资产库" href="/" badge={assetBadge} />
-              <NavItem active={active === 'lake'} icon="lake" label="数据仓" href="/?src=lake" />
+              {/* 数据仓 = contextbay-viewer（站外，新标签页）；lake 浏览 UI 不再内嵌（V2） */}
+              <LakeViewerNavItem />
             </NavSection>
             <RecycleBin />
           </nav>

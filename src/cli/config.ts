@@ -48,7 +48,7 @@ function configFilePath(): string {
 
 // 用户级端口登记文件（发现契约读侧）：insight start.sh 服务就绪后写入、
 // 持久保留不随退出删除。多人服务器上每人各自固定端口，工具链零配置对准
-// 自己的实例；登记目录与 lake-config.json 同源锚定，与写侧（start.sh /
+// 自己的实例；登记目录与 insight 数据目录同源锚定，与写侧（start.sh /
 // npm 启动器 registryPath）严格一致：dirname(CONTEXT_PROXY_DIR) →
 // CONTEXT_INSIGHT_HOME → ~/.context-insight。契约细节见
 // docs/design/multi-user/design.md。

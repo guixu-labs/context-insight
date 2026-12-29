@@ -11,9 +11,10 @@
 // 在场。这正是「导入失败零痕迹」事故的回归锁：服务端日志文件里能完整还原
 // 一次导入的时序与归属（sid 贯穿）。评分 judge 日志（score-judge-logs）不在
 // 此链路，保持独立（数据产物，非过程日志）。
-// 隔离：本地 bare 仓（lake-prefetch.test.ts 同款）+ CONTEXT_LOG_DIR /
-// CONTEXT_PROXY_DIR / LAKE_CACHE_DIR 重定向 tmp；beforeAll 删掉 setup.ts 的
-// 全局静音 CONTEXT_LOG。
+// 隔离：本地 bare 仓（内联 git 造仓，布局同 tests/ut/lake_viewer/helpers/makeLake.ts）
+// + seedLakeConfig 把 CBAY_HOME 指进 tmp（远端配置 / 镜像与开发机真实 ~/.context-bay
+// 断开）+ CONTEXT_LOG_DIR 重定向 tmp、LAKE_LFS=0；beforeAll 删掉 setup.ts 的全局静音
+// CONTEXT_LOG。
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';

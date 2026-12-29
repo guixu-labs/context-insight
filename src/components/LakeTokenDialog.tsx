@@ -62,8 +62,8 @@ interface SavedReceipt {
 export function LakeTokenDialog({ open, onOpenChange, reason = 'no-credentials', onSaved }: LakeTokenDialogProps) {
   const [username, setUsername] = useState('')
   const [token, setToken] = useState('')
-  // unconfigured 语境：地址可编辑（保存写入服务端 lake-config.json——全机
-  // 生效，与设置页同源）。其余语境地址只读展示（服务端配置的当前远端）
+  // unconfigured 语境：地址可编辑（保存经 /api/settings/lake-config 写入
+  // ~/.context-bay/config.json——全机生效，与设置页同源）。其余语境地址只读展示（服务端配置的当前远端）
   const [addrInput, setAddrInput] = useState('')
   const [serverAddress, setServerAddress] = useState('')
   const [showToken, setShowToken] = useState(false)
@@ -113,8 +113,8 @@ export function LakeTokenDialog({ open, onOpenChange, reason = 'no-credentials',
       return
     }
     if (editableAddr) {
-      // 地址落服务端 lake-config.json（全机生效——与设置页同源），
-      // 下次 list/upload/viewer 自动生效。失败必须 setError 显式反馈：
+      // 地址经 /api/settings/lake-config 落 ~/.context-bay/config.json（全机生效
+      // ——与设置页同源），下次 list/upload/viewer 自动生效。失败必须 setError 显式反馈：
       // handleSave 由 onClick/Enter 直接调用（不 await），throw 落在
       // try/catch 之外只会变 unhandled rejection——弹窗零反馈（地址含
       // 非法字符被 PUT 400 拒时用户只看到按钮点了没反应）

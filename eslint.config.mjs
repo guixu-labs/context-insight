@@ -27,6 +27,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    // E2E 隔离构建产物（tests/e2e/boot/boot-server.sh 的 INSIGHT_DIST_DIR=.next-e2e）——与 .next 同性质
+    ".next-e2e/**",
     "out/**",
     "build/**",
     "next-env.d.ts",
