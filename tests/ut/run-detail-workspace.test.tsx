@@ -746,18 +746,18 @@ describe('Run 详情页暗色工作台', () => {
     expect(body).toContain('minidemo01')
     // 动作簇：刷新图标钮（title=立即刷新）+ 上传实心药丸；bundle 形态 SQLite
     // 与 HTML 导出全 run 可用（SQLite = run 全员成员的独立导出件，HTML = 工作
-    // 台即离线查看器），MD 导出仍 solo 专属
+    // 台即离线查看器），MD 导出整个运行
     expect(document.querySelector('button[title="立即刷新"]')).toBeTruthy()
     const upload = [...document.querySelectorAll('button')].find(b => b.textContent?.includes('上传到'))
     expect(upload).toBeTruthy()
     // 导出收成一个菜单（一个图标钮）：条目打开后才渲染——SQLite / 原始文件
-    // zip / 离线 HTML 全 run 可用，Markdown solo 专属不在场；次序即上面的次序
+    // zip / Markdown（多成员 run 导出整个运行）/ 离线 HTML 全 run 可用；次序即上面的次序
     const cluster = [...document.querySelectorAll('[data-run-header-actions] button')].map(b => b.getAttribute('title'))
     expect(cluster.filter(t => t?.startsWith('导出'))).toEqual(['导出'])
     const exportTrigger = document.querySelector('button[title="导出"]') as HTMLButtonElement
     expect(exportTrigger.disabled).toBe(false)
     await openExportMenu()
-    expect(exportItems().map(el => el.getAttribute('data-run-export'))).toEqual(['sqlite', 'archive', 'html'])
+    expect(exportItems().map(el => el.getAttribute('data-run-export'))).toEqual(['sqlite', 'archive', 'markdown', 'html'])
   })
 
   it('页头「导出」菜单：条目只有标题一行（不挂副标题），打开菜单不额外发请求', async () => {
@@ -772,7 +772,7 @@ describe('Run 详情页暗色工作台', () => {
       await openExportMenu();
       // 菜单是静态入口：开合不触发任何取数（归档计划由服务端在导出时现算）
       expect(calls).toEqual([]);
-      expect(exportItems().map(el => el.textContent)).toEqual(['SQLite 数据库', '原始文件 (zip)', '离线 HTML']);
+      expect(exportItems().map(el => el.textContent)).toEqual(['SQLite 数据库', '原始文件 (zip)', 'Markdown', '离线 HTML']);
     } finally {
       vi.unstubAllGlobals();
     }

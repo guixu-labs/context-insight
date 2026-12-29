@@ -8,7 +8,8 @@
 
 'use client';
 
-// 评审入口（会话卡与 run 卡共用）：评审器二选一（Mate Agent 默认·推荐）+ 单一「运行评审」。
+// 评审入口（会话卡与 run 卡共用）：评审器二选一（Mate Agent 默认·推荐）+「运行评审」。
+// 上次评审有维度没评成时，主按钮改成只补评这几个维度，旁边另给「全部重评」。
 
 import { BotIcon, LoaderIcon, PlayIcon, SparklesIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -20,8 +21,17 @@ const REVIEWER_TITLE: Record<ReviewRunApi['reviewer'], string> = {
   llm: '直接调用已配置的模型来评审（需要先在设置里配置模型）',
 };
 
-export function ReviewerActions({ review, disabled = false }: { review: ReviewRunApi; disabled?: boolean }) {
+export function ReviewerActions({ review, disabled = false, incomplete = [], incompleteLabels = [] }: {
+  review: ReviewRunApi;
+  disabled?: boolean;
+  /** 上次评审没评成的维度（id）；为空时就是一次完整的评审 */
+  incomplete?: string[];
+  /** 上面这些维度的名字，提示文字里用 */
+  incompleteLabels?: string[];
+}) {
   const locked = disabled || review.run != null;
+  // 只有本机 Agent 支持只补评几个维度；直连模型每次都是整次评审
+  const supplement = review.reviewer === 'mate' && incomplete.length > 0;
   return (
     <>
       <div className="flex items-center rounded-full bg-muted p-0.5" role="radiogroup" aria-label="评审方式（二选一）">
@@ -58,11 +68,25 @@ export function ReviewerActions({ review, disabled = false }: { review: ReviewRu
         className="h-8 gap-1.5 rounded-full px-4 text-[13px]"
         onClick={() => void review.start()}
         disabled={locked || (review.reviewer === 'mate' && review.mateTools.length === 0)}
-        title={review.reviewer === 'mate' ? '用本机 Agent 评审（推荐）' : '重新计算全部评分并调用模型评审（需要先配置模型）；两种方式选一种，后运行的会覆盖先运行的'}
+        title={supplement
+          ? `上次评审有 ${incomplete.length} 个维度没拿到结论（${incompleteLabels.join('、')}）：这次只重评这几个维度，其余维度沿用已有的结论`
+          : review.reviewer === 'mate' ? '用本机 Agent 评审（推荐）' : '重新计算全部评分并调用模型评审（需要先配置模型）；两种方式选一种，后运行的会覆盖先运行的'}
       >
         {review.run != null ? <LoaderIcon className="size-3.5 animate-spin" /> : <PlayIcon className="size-3.5" />}
-        运行评审
+        {supplement ? `重评没评成的 ${incomplete.length} 个维度` : '运行评审'}
       </Button>
+      {supplement && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 rounded-full px-3 text-[13px]"
+          onClick={() => void review.start({ dimensions: undefined })}
+          disabled={locked}
+          title="所有维度从头评审（耗时长；已有的评审结论会被这次的结果替换）"
+        >
+          全部重评
+        </Button>
+      )}
     </>
   );
 }

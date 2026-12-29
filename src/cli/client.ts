@@ -32,6 +32,7 @@ import type {
 } from './types';
 import { soloRunIdOf } from '@/lib/run/identity';
 import fs from 'node:fs';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline as pipelineAsync } from 'node:stream/promises';
 
@@ -343,6 +344,32 @@ export class InsightClient {
   // framework goes into the run id (solo:<taskId>:<framework>): the endpoint
   // takes the row from the run scope and ignores taskId/framework query params,
   // so passing framework as a query string silently exported the default row.
+  /** 导出整个 run 的 Markdown（总览 + 每个成员会话一节） */
+  async exportRunMarkdown(runId: string, outputPath: string): Promise<{ size: number }> {
+    const url = new URL(`/api/observe/run/${encodeURIComponent(runId)}/export-md`, this.config.baseUrl);
+    const res = await fetch(url.toString(), {
+      headers: {
+        ...(this.config.authToken ? { Authorization: `Bearer ${this.config.authToken}` } : {}),
+      },
+      signal: AbortSignal.timeout(120000),
+    });
+    if (!res.ok) {
+      const errorBody = await res.text();
+      let errorMessage: string;
+      try {
+        const parsed = JSON.parse(errorBody);
+        errorMessage = parsed.error ?? errorBody;
+      } catch {
+        errorMessage = errorBody;
+      }
+      throw new ApiError(res.status, errorMessage, res.status >= 500);
+    }
+    const buffer = Buffer.from(await res.text(), 'utf-8');
+    fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
+    fs.writeFileSync(outputPath, buffer);
+    return { size: buffer.length };
+  }
+
   async exportSessionMarkdown(taskId: string, outputPath: string, framework?: string | null): Promise<{ size: number }> {
     const url = new URL(`/api/observe/run/${this.soloRunSegment(taskId, framework)}/export-md`, this.config.baseUrl);
     url.searchParams.set('taskId', taskId);
@@ -368,6 +395,7 @@ export class InsightClient {
 
     const text = await res.text();
     const buffer = Buffer.from(text, 'utf-8');
+    fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
     fs.writeFileSync(outputPath, buffer);
 
     return { size: buffer.length };

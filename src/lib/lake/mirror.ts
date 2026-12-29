@@ -29,6 +29,7 @@ import { isProxyVersion } from '../shared/session-format';
 // （lake-mirror-init IT 等）——子进程入口不在 tsconfig include 内，@/ 别名
 // 整体失效，本图内一律相对路径（logger → logger-config → store 同链同理）
 import { createLogger } from '../logger';
+import { StageClock, UploadCancelledError, describeStages, isUploadCancelled, type StageMs } from './stage-clock';
 
 const lakeLog = createLogger('lake');
 
@@ -1010,6 +1011,8 @@ export interface UploadResult {
   folder: string;
   unchanged: boolean;
   gitattributesFixed: boolean;
+  /** 这次上传各阶段的耗时（毫秒），阶段名见 stage-clock.ts */
+  stages?: StageMs;
 }
 
 /** git 失败的说明文字：取 stderr（没有就取异常 message），去掉远端地址里的凭据
@@ -1199,7 +1202,37 @@ export function ensureLfsGitattributes(dir: string): void {
  *   两种机器行为分叉，剔除是唯一确定性防线
  * - push 失败（并发推进）→ fetch+merge 后重试一次
  */
-export async function uploadFolder(stagingDir: string, sid: string, commitMessage: string, remote: LakeRemote = defaultLakeRemote(), category?: string, baseline?: boolean, recording: RecordingClass = 'capture'): Promise<UploadResult> {
+/** 拷入文件之后的步骤：暂存、提交、推送。推送被拒（远端有别人的新提交）时取回远端的
+ *  提交合并后再推一次。会话上传和 run 整包上传共用 */
+async function commitAndPush(
+  dir: string,
+  remote: LakeRemote,
+  opts: { addPaths: string[]; addTimeoutMs?: number; rawAdd?: boolean; commitMessage: string; commitSubject: string; onRetry: () => void },
+  clock: StageClock = new StageClock(),
+): Promise<{ unchanged: boolean }> {
+  clock.sync('add', () => {
+    runGit(`git add ${opts.addPaths.join(' ')}`, dir, opts.addTimeoutMs, opts.rawAdd ? { raw: true } : undefined);
+  });
+  const { unchanged } = clock.sync('commit', () => commitStaged(dir, opts.commitMessage, opts.commitSubject, remote));
+  if (!unchanged) {
+    const push = () => clock.run('push', () => pushMirrorAsync(dir, remote, clock.signal));
+    try {
+      await push();
+    } catch (err) {
+      if (isUploadCancelled(err)) throw err;
+      opts.onRetry();
+      runGit(`git fetch --quiet origin ${remote.branch}`, dir);
+      runGit(`git -c user.name=context-insight -c user.email=insight@localhost merge --allow-unrelated-histories --no-edit origin/${remote.branch}`, dir);
+      await push();
+    }
+  }
+  return { unchanged };
+}
+
+export async function uploadFolder(stagingDir: string, sid: string, commitMessage: string, remote: LakeRemote = defaultLakeRemote(), category?: string, baseline?: boolean, recording: RecordingClass = 'capture',
+  // 调用方给了计时器就用它，否则新建一个只记耗时
+  clock: StageClock = new StageClock(),
+): Promise<UploadResult> {
   const t0 = Date.now();
   lakeLog.info('upload start', { sid, category: category ?? '', baseline: baseline ?? false, recording });
   return withWriteLock(async () => {
@@ -1211,11 +1244,11 @@ export async function uploadFolder(stagingDir: string, sid: string, commitMessag
     const targetRoot = category ?? remote.rootDir;
     // 根级落盘（targetRoot=''）路径前缀：<sid>/ 直接在仓库根
     const tp = targetRoot ? `${targetRoot}/` : '';
-    const dir = ensureMirror(remote);
+    const dir = clock.sync('mirror', () => ensureMirror(remote));
     if (!revParseMain(dir, remote)) throw new Error('lake mirror has no main branch');
     // LFS 模式：镜像内就绪（git-lfs 检查 + filter 配置 + pre-push 钩子）。
     // 自举版——私有件缺失时自动下载（用户场景零手工安装）
-    if (remote.lfs) await ensureLfsReadyWithBootstrap(dir);
+    if (remote.lfs) await clock.run('lfs', () => ensureLfsReadyWithBootstrap(dir));
     // 同 sid 双记录：目录名按记录类区分（捕获=裸 sid/，原生 claude=sid.native/）。
     // 全部路径推导（sparse/rm/target/交换）统一走 folder，另一记录类的目录
     // 永不触碰
@@ -1230,6 +1263,7 @@ export async function uploadFolder(stagingDir: string, sid: string, commitMessag
     // framework 带 -proxy = 捕获不动；insight 导出件 = 存量原生 → 作为
     // 过期位置一并删除，本次上传在同 commit 完成迁移；无 meta 归属不明
     // 保守不动——宁可残留勿误删）
+    const tLocate = Date.now();
     const staleLocs = [
       ...locateSessionLocations(dir, remote, sid, recording)
         .filter(l => !(l.root === targetRoot && l.baseline === !!baseline)),
@@ -1249,7 +1283,15 @@ export async function uploadFolder(stagingDir: string, sid: string, commitMessag
       ? locateBaselineSids(dir, remote, targetRoot)
           .filter(f => f !== folder && parseSessionFolder(f).recording === recording && isSafeRootSegment(f))
       : [];
+    clock.add('locate', Date.now() - tLocate);
 
+    // 自愈：上次失败上传可能残留脏工作树（物化件未提交/push 被拒后 staged），
+    // checkout -B 会拒绝覆盖。镜像工作树本就是可丢弃的物化缓存——失败时
+    // 硬复位 + 清未跟踪后重试（happy path 零开销；runGit 默认过滤器中性化，
+    // 复位不依赖 git-lfs 在机）。此前该态一旦出现，之后每次上传都死在
+    // checkout（实测 2026-09-21：配额拒 push 遗留 → 下次上传报
+    // "local changes would be overwritten"）
+    clock.sync('checkout', () => {
     runGit('git sparse-checkout init --no-cone', dir);
     runGit(`git sparse-checkout set "/${tp}${folder}/**" "/.gitattributes"${staleLocs.map(l => ` "/${locationPath(l, sid)}/**"`).join('')}${baseline ? ` "/${tp}baseline/**"` : ''}${swapBack.map(s => ` "/${tp}${s}/**"`).join('')}`, dir);
     // 自愈：上次失败上传可能残留脏工作树（物化件未提交/push 被拒后 staged），
@@ -1267,16 +1309,19 @@ export async function uploadFolder(stagingDir: string, sid: string, commitMessag
       runGit(`git checkout -B ${remote.branch} origin/${remote.branch}`, dir);
     }
     runGit('git reset --quiet', dir); // 丢弃上次失败上传可能残留的 staged 状态
+    });
 
     // staging 是该记录的完整权威集合：先清空目标目录与旧位置再拷入。
     // （旧明文残留清理同理：scoped add 不删旧根文件，必须显式 rm）
-    for (const l of [...staleLocs.map(l => locationPath(l, sid)), baseline ? `${tp}baseline/${folder}` : `${tp}${folder}`]) {
-      fs.rmSync(path.join(dir, ...l.split('/')), { recursive: true, force: true });
-    }
     const targetRel = baseline ? `${tp}baseline/${folder}` : `${tp}${folder}`;
     const targetDir = path.join(dir, ...targetRel.split('/'));
-    fs.mkdirSync(targetDir, { recursive: true });
-    fs.cpSync(path.join(stagingDir, 'sessions', sid), targetDir, { recursive: true });
+    clock.sync('write', () => {
+      for (const l of [...staleLocs.map(l => locationPath(l, sid)), baseline ? `${tp}baseline/${folder}` : `${tp}${folder}`]) {
+        fs.rmSync(path.join(dir, ...l.split('/')), { recursive: true, force: true });
+      }
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.cpSync(path.join(stagingDir, 'sessions', sid), targetDir, { recursive: true });
+    });
 
     // 交换：原 baseline 会话移回范式普通目录（文件原样，git rename 识别与否不影响 tree）
     const swapPaths: string[] = [];
@@ -1312,22 +1357,22 @@ export async function uploadFolder(stagingDir: string, sid: string, commitMessag
     const addPaths = [targetRel, ...staleLocs.map(l => locationPath(l, sid)), ...swapPaths, ...(baseline ? [`${tp}baseline`] : [])];
     // LFS 模式 add 不中和：clean 过滤器要把 .gz 转成 LFS 指针（对指针文本
     // 透传，baseline 搬移的 re-add 不重传）
-    runGit(`git add ${addPaths.join(' ')}`, dir, 120_000, remote.lfs ? { raw: true } : undefined);
-    const { unchanged } = commitStaged(dir, commitMessage, `session "${sid}"`, remote);
-
-    if (!unchanged) {
-      const push = () => { pushMirror(dir, remote); };
-      try {
-        push();
-      } catch {
-        lakeLog.warn('push 被拒，fetch+merge 换父提交后重试', { sid, category: category ?? '' });
-        runGit(`git fetch --quiet origin ${remote.branch}`, dir);
-        runGit(`git -c user.name=context-insight -c user.email=insight@localhost merge --allow-unrelated-histories --no-edit origin/${remote.branch}`, dir);
-        push();
-      }
-    }
-    lakeLog.debug('upload commit 完成', { sid, unchanged, ms: Date.now() - t0 });
-    return { folder: `${targetRel}/`, unchanged, gitattributesFixed };
+    const { unchanged } = await commitAndPush(
+      dir,
+      remote,
+      {
+        addPaths,
+        addTimeoutMs: 120_000,
+        rawAdd: remote.lfs,
+        commitMessage,
+        commitSubject: `session "${sid}"`,
+        onRetry: () => lakeLog.warn('push 被拒，fetch+merge 换父提交后重试', { sid, category: category ?? '' }),
+      },
+      clock,
+    );
+    const stages = clock.stages;
+    lakeLog.info('mirror done', { sid, unchanged, ms: Date.now() - t0, stages: stages ? describeStages(stages) : '' });
+    return { folder: `${targetRel}/`, unchanged, gitattributesFixed, stages };
   });
 }
 
@@ -1422,6 +1467,26 @@ export function pushMirror(dir: string, remote: LakeRemote): void {
   lakeLog.debug('push done', { ms: Date.now() - t0, lfs: remote.lfs });
 }
 
+/** 异步版 pushMirror：推送期间不占住事件循环（别的请求照常处理），可以按取消信号
+ *  中途结束 git 进程。失败时抛出的错误与同步版同款（带 git 的报错原文）。 */
+export async function pushMirrorAsync(dir: string, remote: LakeRemote, signal?: AbortSignal): Promise<void> {
+  const verify = remote.lfs ? '' : ' --no-verify';
+  const t0 = Date.now();
+  signal?.throwIfAborted();
+  const stderr: string[] = [];
+  const code = await runGitAsyncWithAuth(
+    `git push${verify} "${remote.pushUrl}" ${remote.branch}`, dir, remote.pushAuth, 300_000,
+    line => { stderr.push(line); if (stderr.length > 40) stderr.shift(); },
+    signal,
+    remote.lfs === true,
+  );
+  if (signal?.aborted) throw new UploadCancelledError('push');
+  if (code !== 0) {
+    throw Object.assign(new Error(`git push failed (exit ${code})`), { stderr: Buffer.from(stderr.join('\n'), 'utf8') });
+  }
+  lakeLog.debug('push done', { ms: Date.now() - t0, lfs: remote.lfs, async: true });
+}
+
 // ── 异步栈（原 viewer 双栈时代副本统一并入，P2）─────────────────────────
 // 大仓首克隆分钟级、冷镜像批量 meta 预取秒级——同步 execSync 会冻住事件循环
 // （所有路由无响应、进度 UI 停更）。异步 spawn + stderr 进度行汇入全局进度
@@ -1447,11 +1512,26 @@ export function lakeProgress(): LakeProgress & { elapsedMs: number } {
   return { ...lakeProgressState, elapsedMs: lakeProgressState.since ? Date.now() - lakeProgressState.since : 0 };
 }
 
-export function runGitAsync(cmd: string, cwd: string, timeoutMs: number, onStderr?: (line: string) => void): Promise<number> {
-  const neutral = cmd.startsWith('git ')
+export function runGitAsync(
+  cmd: string,
+  cwd: string,
+  timeoutMs: number,
+  onStderr?: (line: string) => void,
+  signal?: AbortSignal,
+  // raw=true：不加「禁用 LFS」前缀（LFS 模式下的推送要走 LFS 的预推送钩子）
+  raw?: boolean,
+): Promise<number> {
+  const neutral = !raw && cmd.startsWith('git ')
     ? `git ${LFS_NEUTRALIZE} ${cmd.slice('git '.length)}`
     : cmd;
   return new Promise((resolve) => {
+    // 取消：结束整个进程组（bash 自成组长，git 是它的子进程），结果按未完成算
+    const onAbort = () => {
+      try {
+        if (child.pid != null) process.kill(-child.pid, 'SIGKILL');
+      } catch { child.kill('SIGKILL'); }
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     // detached：bash 自成进程组长。超时必须杀整组——只杀 bash 会把 git
     // （孙进程）留成孤儿，继续写 tmp/镜像并与重试竞争。
     const child = spawn('bash', ['-c', neutral], { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: lakeGitEnv() });
@@ -1472,12 +1552,14 @@ export function runGitAsync(cmd: string, cwd: string, timeoutMs: number, onStder
     }, timeoutMs);
     child.on('close', (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       const rest = pending.trim();
       if (rest) onStderr?.(rest);
       resolve(code ?? -1);
     });
     child.on('error', () => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve(-1);
     });
   });
@@ -1491,8 +1573,10 @@ async function runGitAsyncWithAuth(
   auth: LakeRemote['pullAuth'],
   timeoutMs: number,
   onStderr?: (line: string) => void,
+  signal?: AbortSignal,
+  raw?: boolean,
 ): Promise<number> {
-  if (!auth) return runGitAsync(cmd, cwd, timeoutMs, onStderr);
+  if (!auth) return runGitAsync(cmd, cwd, timeoutMs, onStderr, signal, raw);
   if (/[\r\n]/.test(auth.username) || /[\r\n]/.test(auth.password)) {
     throw new Error('git credentials contain newline (invalid for credential helper protocol)');
   }
@@ -1506,7 +1590,7 @@ async function runGitAsyncWithAuth(
     );
     const prefix = `-c credential.helper= -c credential.helper="${helper}"`;
     const wrapped = cmd.startsWith('git ') ? `git ${prefix} ${cmd.slice('git '.length)}` : cmd;
-    return await runGitAsync(wrapped, cwd, timeoutMs, onStderr);
+    return await runGitAsync(wrapped, cwd, timeoutMs, onStderr, signal, raw);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -2128,6 +2212,8 @@ export function materializeBundle(runId: string, targetDir: string, remote: Lake
  *  迁移（同 commit 完成，与会话换范式迁移同款）。 */
 export async function uploadBundleFolder(
   stagingDir: string, runId: string, commitMessage: string, remote: LakeRemote = defaultLakeRemote(), category?: string,
+  // 调用方给了计时器就用它，否则新建一个只记耗时
+  clock: StageClock = new StageClock(),
 ): Promise<UploadResult> {
   const t0 = Date.now();
   lakeLog.info('bundle upload start', { runId, category: category ?? '' });
@@ -2137,12 +2223,13 @@ export async function uploadBundleFolder(
     const targetRoot = category ?? remote.rootDir;
     const tp = targetRoot ? `${targetRoot}/` : '';
     const targetRel = `${tp}${runId}`;
-    const dir = ensureMirror(remote);
+    const dir = clock.sync('mirror', () => ensureMirror(remote));
     if (!revParseMain(dir, remote)) throw new Error('lake mirror has no main branch');
-    if (remote.lfs) await ensureLfsReadyWithBootstrap(dir);
+    if (remote.lfs) await clock.run('lfs', () => ensureLfsReadyWithBootstrap(dir));
     // 同 runId 其它目录位置（原子迁移：同 commit 删旧+落新，维持全仓唯一）
-    const staleDirs = locateBundleDirs(dir, remote, runId).filter(d => d !== targetRel);
+    const staleDirs = clock.sync('locate', () => locateBundleDirs(dir, remote, runId).filter(d => d !== targetRel));
 
+    clock.sync('checkout', () => {
     runGit('git sparse-checkout init --no-cone', dir);
     runGit(`git sparse-checkout set "/${targetRel}/**"${staleDirs.map(d => ` "/${d}/**"`).join('')} "/.gitattributes"`, dir);
     try {
@@ -2154,12 +2241,15 @@ export async function uploadBundleFolder(
       runGit(`git checkout -B ${remote.branch} origin/${remote.branch}`, dir);
     }
     runGit('git reset --quiet', dir);
+    });
 
-    for (const d of [targetRel, ...staleDirs]) {
-      fs.rmSync(path.join(dir, ...d.split('/')), { recursive: true, force: true });
-    }
-    fs.mkdirSync(path.join(dir, ...targetRel.split('/')), { recursive: true });
-    fs.cpSync(path.join(stagingDir, runId), path.join(dir, ...targetRel.split('/')), { recursive: true });
+    clock.sync('write', () => {
+      for (const d of [targetRel, ...staleDirs]) {
+        fs.rmSync(path.join(dir, ...d.split('/')), { recursive: true, force: true });
+      }
+      fs.mkdirSync(path.join(dir, ...targetRel.split('/')), { recursive: true });
+      fs.cpSync(path.join(stagingDir, runId), path.join(dir, ...targetRel.split('/')), { recursive: true });
+    });
 
     let gitattributesFixed = false;
     const gaPath = path.join(dir, '.gitattributes');
@@ -2175,21 +2265,21 @@ export async function uploadBundleFolder(
       }
     }
 
-    runGit(`git add ${[targetRel, ...staleDirs].join(' ')}`, dir, 120_000, remote.lfs ? { raw: true } : undefined);
-    const { unchanged } = commitStaged(dir, commitMessage, `bundle "${runId}"`, remote);
-
-    if (!unchanged) {
-      const push = () => { pushMirror(dir, remote); };
-      try {
-        push();
-      } catch {
-        lakeLog.warn('push 被拒，fetch+merge 换父提交后重试', { runId });
-        runGit(`git fetch --quiet origin ${remote.branch}`, dir);
-        runGit(`git -c user.name=context-insight -c user.email=insight@localhost merge --allow-unrelated-histories --no-edit origin/${remote.branch}`, dir);
-        push();
-      }
-    }
-    lakeLog.info('bundle upload done', { runId, category: category ?? '', migratedFrom: staleDirs.join(','), unchanged, ms: Date.now() - t0 });
-    return { folder: `${targetRel}/`, unchanged, gitattributesFixed };
+    const { unchanged } = await commitAndPush(
+      dir,
+      remote,
+      {
+        addPaths: [targetRel, ...staleDirs],
+        addTimeoutMs: 120_000,
+        rawAdd: remote.lfs,
+        commitMessage,
+        commitSubject: `bundle "${runId}"`,
+        onRetry: () => lakeLog.warn('push 被拒，fetch+merge 换父提交后重试', { runId }),
+      },
+      clock,
+    );
+    const stages = clock.stages;
+    lakeLog.info('bundle upload done', { runId, category: category ?? '', migratedFrom: staleDirs.join(','), unchanged, ms: Date.now() - t0, stages: stages ? describeStages(stages) : '' });
+    return { folder: `${targetRel}/`, unchanged, gitattributesFixed, stages };
   });
 }

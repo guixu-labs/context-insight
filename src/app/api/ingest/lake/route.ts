@@ -28,8 +28,30 @@ import {
 import type { LakeRemoteInput } from '@/lib/lake-config';
 import { prisma } from '@/lib/db';
 import { logError, logInfo, logWarn } from '@/lib/logger';
+import { StageClock, isUploadCancelled } from '@/lib/lake/stage-clock';
+import { beginUploadJob, cancelUploadJob, finishUploadJob, getUploadJob, uploadJobView } from '@/lib/lake/upload-jobs';
 
 export const maxDuration = 300;
+
+/** 上传任务 id：页面生成（字母数字、短横线）；不合法的按没有任务处理 */
+const jobIdOf = (v: unknown): string | null => (typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : null);
+
+/** 开始一次带任务登记的上传：计时器接到任务的取消信号和进度上；没有任务 id 时只记耗时 */
+function clockFor(jobId: string | null, kind: 'session' | 'bundle'): { job: ReturnType<typeof beginUploadJob> | null; clock: StageClock } {
+  if (!jobId) return { job: null, clock: new StageClock() };
+  const job = beginUploadJob(jobId, kind);
+  const clock = new StageClock({ signal: job.abort.signal, onChange: snap => Object.assign(job, snap) });
+  return { job, clock };
+}
+
+/** 上传结束（成败或取消）时登记结果；返回 false 表示这次是被取消的 */
+function settleUpload(job: ReturnType<typeof beginUploadJob> | null, err?: unknown): boolean {
+  if (!job) return !(err !== undefined && isUploadCancelled(err));
+  if (err === undefined) finishUploadJob(job, 'done');
+  else if (isUploadCancelled(err)) finishUploadJob(job, 'cancelled');
+  else finishUploadJob(job, 'failed', err instanceof Error ? err.message : String(err));
+  return !isUploadCancelled(err);
+}
 
 export async function POST(request: NextRequest) {
   // 单源架构：数据动作（list/dirs/import/upload）的远端一律 resolveLakeRemote()
@@ -173,14 +195,28 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // 上传进度：页面在上传进行中轮询（任务 id 由页面生成、随上传请求带来）
+    if (action === 'upload-progress') {
+      const job = getUploadJob(jobIdOf(body.jobId) ?? '');
+      return NextResponse.json(job ? { job: uploadJobView(job) } : { job: null });
+    }
+
+    // 取消上传：还在进行的任务发出取消信号；已经结束的返回它的最终状态
+    if (action === 'upload-cancel') {
+      return NextResponse.json({ status: cancelUploadJob(jobIdOf(body.jobId) ?? '') });
+    }
+
     if (action === 'upload') {
-      const { taskId, description, category, baseline, opGen, framework, withNative } = body as { taskId: string; description?: string; category?: string; baseline?: boolean; opGen?: string; framework?: string; withNative?: boolean };
+      const { taskId, description, category, baseline, opGen, framework, withNative, jobId } = body as { taskId: string; description?: string; category?: string; baseline?: boolean; opGen?: string; framework?: string; withNative?: boolean; jobId?: unknown };
       if (!taskId) {
         return NextResponse.json({ error: 'Missing taskId' }, { status: 400 });
       }
       // opGen（任务结果标注）：只认 success/failure，其余值视为未标注
       const opGenValue = opGen === 'success' || opGen === 'failure' ? opGen : undefined;
+      let job: ReturnType<typeof beginUploadJob> | null = null;
       try {
+        const started = clockFor(jobIdOf(jobId), 'session');
+        job = started.job;
         // framework：同 sid 双行（方案一）消歧——从捕获行页面上传必须带；
         // withNative：捕获行上传成功后同步上传本机原生会话（可选，对位发现
         // 见 native-preview）
@@ -191,17 +227,21 @@ export async function POST(request: NextRequest) {
           opGen: opGenValue,
           framework: typeof framework === 'string' ? framework : undefined,
           withNative: withNative === true,
+          clock: started.clock,
         }, remote);
+        settleUpload(job);
         // 视图聚合层缓存失效：数据湖列表缓存 60s、镜像拉取缓存 15s，不失效的话
         // 刚上传的会话要等缓存过期才出现在列表里；勾了同步上传原生会话时原生
         // 行已导入 insight，观测侧按会话行算的缓存同样要失效
         invalidateObservationCaches();
         return NextResponse.json(result);
       } catch (err) {
+        const completed = settleUpload(job, err);
         if (err instanceof GovernanceError) {
           logWarn('route:ingest/lake', '上传熔断拒绝', { sid: taskId, error: err.message });
           return NextResponse.json({ error: err.message, governance: true }, { status: 422 });
         }
+        if (!completed) return NextResponse.json({ error: err instanceof Error ? err.message : String(err), cancelled: true }, { status: 499 });
         return fail(err);
       }
     }
@@ -238,15 +278,21 @@ export async function POST(request: NextRequest) {
       }
       // opGen（任务结果标注）：只认 success/failure，其余值视为未标注
       const opGenValue = opGen === 'success' || opGen === 'failure' ? opGen : undefined;
+      let job: ReturnType<typeof beginUploadJob> | null = null;
       try {
-        const result = await uploadLakeBundle(prisma, runId, description, remote, typeof category === 'string' ? category : undefined, opGenValue);
+        const started = clockFor(jobIdOf((body as { jobId?: unknown }).jobId), 'bundle');
+        job = started.job;
+        const result = await uploadLakeBundle(prisma, runId, description, remote, typeof category === 'string' ? category : undefined, opGenValue, started.clock);
+        settleUpload(job);
         invalidateObservationCaches();
         return NextResponse.json(result);
       } catch (err) {
+        const completed = settleUpload(job, err);
         if (err instanceof GovernanceError) {
           logWarn('route:ingest/lake', 'bundle 上传熔断拒绝', { runId, error: err.message });
           return NextResponse.json({ error: err.message, governance: true }, { status: 422 });
         }
+        if (!completed) return NextResponse.json({ error: err instanceof Error ? err.message : String(err), cancelled: true }, { status: 499 });
         return fail(err);
       }
     }

@@ -86,6 +86,8 @@ export interface XLake {
     ttftMs?: number | null;
     stopReason?: string | null;
     status?: number;
+    /** 上游返回失败时（状态码 ≥ 400 或流里出现 error 事件），cpx 记下的错误信息 */
+    error?: { type?: string | null; message?: string | null; excerpt?: string | null };
     ccVersion?: string | null;
     kind?: string;
     dedup?: { originalChars: number; fingerprint: string };

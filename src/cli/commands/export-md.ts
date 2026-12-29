@@ -14,8 +14,9 @@ import path from 'node:path';
 export function exportMdCommand(): Command {
   const cmd = new Command('export-md');
   cmd
-    .description('Export session to a Markdown file (same output as the web UI export & audit step 1)')
+    .description('Export a session or a whole run to a Markdown file (same output as the web UI export & audit step 1)')
     .option('--session <taskId>', 'Session taskId to export')
+    .option('--run <runId>', 'Run id to export (all member sessions: an overview, then one section per member)')
     .option('--framework <name>', 'Row framework when the same taskId has several rows (native vs captured, e.g. claude-code | claude-code-proxy); omitted = server default row')
     .option('--output <path>', 'Output file path (default: ./session_<taskId>.md)')
     .option('--json', 'Output result as JSON')
@@ -25,9 +26,31 @@ export function exportMdCommand(): Command {
         timeout: +globalOpts.timeout,
       });
 
-      if (!opts.session) {
-        console.error(formatWarning('Error: --session <taskId> is required'));
+      if (!opts.session && !opts.run) {
+        console.error(formatWarning('Error: --session <taskId> or --run <runId> is required'));
         process.exit(1);
+      }
+      if (opts.session && opts.run) {
+        console.error(formatWarning('Error: --session and --run cannot be used together'));
+        process.exit(1);
+      }
+
+      // 导出整个运行（总览 + 每个成员一节）
+      if (opts.run) {
+        const runId = opts.run;
+        const outputPath = opts.output ?? path.join(process.cwd(), `run_${runId}.md`);
+        if (!opts.json) {
+          console.log(formatHeader(`Export Markdown: run ${runId}`));
+          console.log(formatDivider());
+        }
+        const result = await client.exportRunMarkdown(runId, outputPath);
+        if (opts.json) {
+          console.log(JSON.stringify({ runId, filePath: outputPath, size: result.size }, null, 2));
+          return;
+        }
+        console.log(formatSuccess(`✓ Exported markdown run ${runId} → ${outputPath}`));
+        console.log(theme.muted(`  File size: ${result.size} bytes`));
+        return;
       }
 
       const taskId = opts.session;

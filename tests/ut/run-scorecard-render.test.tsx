@@ -20,7 +20,7 @@ import { act } from 'react';
 import { createElement } from 'react';
 import { RunScorecard } from '@/components/scoring/RunScorecard';
 import type { Scorecard, SubItemResult } from '@/lib/scoring';
-import { SCORECARD_SCHEMA } from '@/lib/scoring';
+import { SCORECARD_SCHEMA, BUILTIN_DIMENSIONS } from '@/lib/scoring';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT ?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -105,6 +105,10 @@ vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit
   if (url.endsWith('/scorecard/mate-agent') && !init?.method) {
     return { ok: true, status: 200, json: async () => ({ tools: mateTools }) };
   }
+  // 重算评分卡：POST /scorecard 直接回一张卡
+  if (init?.method === 'POST' && url.endsWith('/scorecard')) {
+    return { ok: true, status: 200, json: async () => ({ scorecard: payload.scorecard }) };
+  }
   if (init?.method === 'POST') {
     // 评审流先挂起，等用例调用 releaseReview() 再吐事件——用来检查「评审运行中」的横幅
     const text = reviewEvents!.map(e => JSON.stringify(e)).join('\n') + '\n';
@@ -160,6 +164,34 @@ afterEach(() => {
 });
 
 describe('RunScorecard', () => {
+  it('重算：卡上有评审结果时先弹确认（不发请求），点「确认重算」才重算；没有评审结果时直接重算', async () => {
+    payload = { scorecard: { ...mkCard(), review: { reviewer: 'mate', tool: 'opencode', completedAt: '2026-12-04T03:00:00.000Z' } }, reason: null };
+    const { container } = await render();
+    const top = container.querySelector('[data-run-scorecard]')!;
+    await act(async () => { top.querySelector<HTMLButtonElement>('[data-score-more-trigger]')!.click(); });
+    await act(async () => { [...top.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === '重算')!.click(); });
+    // 只弹确认，没有发重算请求
+    expect(postBodies.filter(b => !b).length).toBe(0);
+    expect(fetchCalls.filter(c => c === `POST /api/observe/run/${RUN_ID}/scorecard`)).toEqual([]);
+    const dialog = document.querySelector('[data-confirm-dialog]')!;
+    expect(dialog.textContent).toContain('重算评分卡');
+    expect(dialog.textContent).toContain('已有的本机 Agent 评审结果会被清掉');
+    await act(async () => { dialog.querySelector<HTMLButtonElement>('[data-confirm-ok]')!.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(fetchCalls.filter(c => c === `POST /api/observe/run/${RUN_ID}/scorecard`).length).toBe(1);
+    expect(document.querySelector('[data-confirm-dialog]')).toBeNull();
+  });
+
+  it('重算：没有评审结果、也没有人工复核时不弹确认，直接重算', async () => {
+    const { container } = await render();
+    const top = container.querySelector('[data-run-scorecard]')!;
+    await act(async () => { top.querySelector<HTMLButtonElement>('[data-score-more-trigger]')!.click(); });
+    await act(async () => { [...top.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === '重算')!.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(document.querySelector('[data-confirm-dialog]')).toBeNull();
+    expect(fetchCalls.filter(c => c === `POST /api/observe/run/${RUN_ID}/scorecard`).length).toBe(1);
+  });
+
   it('卡上标明判定规则版本；按现行的评分定义算的卡没有「按旧定义算的」提示', async () => {
     const card = mkCard();
     payload = { scorecard: { ...card, meta: { semanticUsed: false, scorerVersion: 'v3.0', ruleItemVersion: 6 }, outdated: null }, reason: null };
@@ -477,6 +509,44 @@ describe('RunScorecard', () => {
     expect(container.querySelector('[data-run-scorecard]')!.textContent).toContain('本机 Agent · opencode 评审');
     expect(container.querySelector('[data-score-reviewing]')).toBeNull();
     expect(run.disabled).toBe(false);
+  });
+
+  it('上次评审有维度没评成：主按钮只重评这几个维度（请求里带 dimensions），旁边另给「全部重评」', async () => {
+    const done = { outcome: 'completed', completedAt: '2026-12-10T03:00:00.000Z' } as const;
+    payload = {
+      scorecard: {
+        ...mkCard(),
+        review: {
+          reviewer: 'mate', tool: 'opencode', completedAt: done.completedAt, outcome: 'partial',
+          dimensions: { D1: done, D2: done, D3: { outcome: 'failed', completedAt: done.completedAt }, D5: done, D6: { outcome: 'partial', completedAt: done.completedAt } },
+        },
+      },
+      reason: null,
+    };
+    // 服务端评审完回的是同样带着维度结论的卡（这里补评又没评成，结论不变）
+    reviewEvents = [{ type: 'done', card: payload.scorecard }];
+    const { container } = await render();
+    const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes(text));
+    const supplement = button('重评没评成的 2 个维度')!;
+    expect(supplement).toBeTruthy();
+    // 提示里写出是哪两个维度
+    expect(supplement.title).toContain(BUILTIN_DIMENSIONS.find(d => d.id === 'D3')!.name);
+    expect(supplement.title).toContain(BUILTIN_DIMENSIONS.find(d => d.id === 'D6')!.name);
+    expect(button('全部重评')).toBeTruthy();
+    expect(button('运行评审')).toBeUndefined();
+
+    await act(async () => { supplement.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(JSON.parse(postBodies[0])).toEqual({ tool: 'opencode', dimensions: ['D3', 'D6'] });
+    // 进度按这两个维度计
+    expect(container.querySelector('[data-score-reviewing="mate"]')!.textContent).toContain('预计还需');
+    await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
+
+    const all = button('全部重评')!;
+    await act(async () => { all.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(JSON.parse(postBodies[1])).toEqual({ tool: 'opencode' });
+    await act(async () => { releaseReview(); await new Promise(r => setTimeout(r, 0)); });
   });
 
   it('运行评审（LLM）：本机没有 agent 工具时 Mate 不可运行，切到 LLM 且没有模型配置 → 卡内提示去设置页（与会话卡一致），不发请求', async () => {

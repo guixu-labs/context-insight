@@ -138,6 +138,8 @@ export interface Scorecard {
     /** 这次评审评成了没有：completed = 需要评审的子项都拿到了结论；partial = 有一部分没拿到（见各子项的 error / not-applicable）。
      *  多数没拿到评审直接判失败、不出卡，所以卡上不会出现 failed */
     outcome?: 'completed' | 'partial';
+    /** 每个维度各自评成了没有。再次评审时如果只补评其中几个维度，其余维度的记录原样保留 */
+    dimensions?: Record<string, { outcome: 'completed' | 'partial' | 'failed'; completedAt: string }>;
   } | null;
   /** 概要：对象身份信息（模型/工具/版本等）——不参与任何评分，跨对象对比时的参考上下文；
    *  run 卡 = 全部会话的模型并集与全 run 合计（轮次/token） */

@@ -26,8 +26,10 @@ export interface ReviewTarget {
   llmUrl: string;
   /** LLM 评审的请求体；返回 null = 没有可用的模型配置（不发请求，转 onNotice） */
   llmBody: () => Record<string, unknown> | null;
-  /** Mate 要评的维度数（进度条的总数） */
+  /** Mate 要评的维度数（进度条的总数）；只补评其中几个维度时按那几个的数算 */
   mateTotal: number;
+  /** Mate 这次只评这几个维度（补评上次没评成的）；不传 = 全部重评 */
+  dimensions?: string[];
   /** Mate 每维实测均值，进度估算用；默认按会话卡 70s */
   perDimMs?: number;
 }
@@ -100,15 +102,19 @@ export function useReviewRun(target: ReviewTarget, handlers: ReviewHandlers) {
     return () => { cancelled = true; };
   }, [target.mateUrl]);
 
-  const start = useCallback(async () => {
+  // override.dimensions：这次只评哪几个维度；传 undefined 表示全部重评（不看 target.dimensions）
+  const start = useCallback(async (override?: { dimensions?: string[] }) => {
     if (run) return;
     const h = handlersRef.current;
     const mate = reviewer === 'mate';
+    // 没有要补评的维度（列表为空）就是全部重评
+    const wanted = override ? override.dimensions : target.dimensions;
+    const dimensions = wanted?.length ? wanted : null;
     let url = target.mateUrl;
     let body: Record<string, unknown>;
     if (mate) {
       if (mateTools.length === 0) return;
-      body = { tool: mateTool };
+      body = dimensions?.length ? { tool: mateTool, dimensions } : { tool: mateTool };
     } else {
       const llmBody = target.llmBody();
       if (!llmBody) { h.onNotice(NO_LLM_NOTICE); return; }
@@ -119,7 +125,8 @@ export function useReviewRun(target: ReviewTarget, handlers: ReviewHandlers) {
     const stale = () => tokenRef.current !== token;
     const startedAt = Date.now();
     // Mate 一开始就按维度数打底（当前段按均值估算爬升）；LLM 等第一条进度事件给总数
-    setRun({ reviewer, tool: mate ? mateTool : undefined, startedAt, done: 0, total: mate ? target.mateTotal : 0, current: mate ? '评分中' : '' });
+    const total = mate ? dimensions?.length ?? target.mateTotal : 0;
+    setRun({ reviewer, tool: mate ? mateTool : undefined, startedAt, done: 0, total, current: mate ? '评分中' : '' });
     h.onStart?.(reviewer);
     try {
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

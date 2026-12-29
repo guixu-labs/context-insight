@@ -496,14 +496,15 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
     }
   }
 
+  // Markdown：单独打开的会话导出这一个会话；多成员的 run 导出整个运行（总览 + 每个成员一节）
   async function handleExportMd() {
-    if (!soloMember || exportingMd) return;
+    if (exportingMd) return;
     setExportingMd(true);
     try {
       const file = await fetchExportFile(`/api/observe/run/${encodeURIComponent(run.runId)}/export-md`, {
         mime: "text/markdown",
         kind: MARKDOWN_FILE,
-        fallbackName: `session_${soloMember.taskId}.md`,
+        fallbackName: soloMember ? `session_${soloMember.taskId}.md` : `run_${run.runId}.md`,
       });
       if (file.status === "cancelled") return;
       toast.success("Markdown exported", { description: file.filename });
@@ -571,9 +572,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ runId: str
               exports={offline ? null : [
                 { id: "sqlite" as const, label: "SQLite 数据库", pending: exportingDb, onExport: () => { void handleExportDb(); } },
                 { id: "archive" as const, label: "原始文件 (zip)", pending: exportingArchive, onExport: () => { void handleExportArchive(); } },
-                ...(!soloMember ? [] : [{
-                  id: "markdown" as const, label: "Markdown", pending: exportingMd, onExport: () => { void handleExportMd(); },
-                }]),
+                { id: "markdown" as const, label: "Markdown", pending: exportingMd, onExport: () => { void handleExportMd(); } },
                 { id: "html" as const, label: "离线 HTML", pending: exportingHtml, onExport: () => { void handleExportHtml(); } },
               ]}
               upload={offline ? null : {

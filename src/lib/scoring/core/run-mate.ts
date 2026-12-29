@@ -43,7 +43,8 @@ export interface RunMateReviewOptions {
   rootDir?: string;
   /** 单会话 run：同一个 taskId 有两行（捕获 / 原生）时限定评哪一行 */
   framework?: string;
-  /** 只评这几个维度（实验用）：其余维度的评审子项保持「需要运行评审」 */
+  /** 只评这几个维度。盘上已有一张评审过的卡时是补评：其余维度沿用卡上已有的评审结论；
+   *  盘上没有评审过的卡时其余维度的评审子项保持「需要运行评审」 */
   dimensions?: string[];
 }
 
@@ -196,10 +197,21 @@ export async function runScorecardWithMate(
   const store = options.store ?? scorecardStore();
   const cached = await readScorecard(store, runId, options.framework);
   // 卡上记的会话类型与本行是否相符，readScorecard 已经按 runId 里的会话类型和 ?framework= 判过
-  const reusable = cached && cached.meta?.scorerVersion === SCORER_VERSION && cached.status !== 'aborted' && !cached.review && outdatedOf(cached, registry) === null;
-  const rule = reusable
-    ? { card: cached, reason: null }
+  const upToDate = (c: Scorecard) => c.meta?.scorerVersion === SCORER_VERSION && c.status !== 'aborted' && outdatedOf(c, registry) === null;
+  // 补评：只评其中几个维度，其余维度沿用盘上那张评审过的卡上的结论。那张卡必须还是按现行定义
+  // 算的（规则或子项清单变了，旧结论对不上新的子项，只能整次重评）
+  const partial = options.dimensions?.length ? options.dimensions : null;
+  const base = partial && cached?.review && upToDate(cached)
+    ? cached
+    : cached && !cached.review && upToDate(cached)
+      ? cached
+      : null;
+  const rule = base
+    ? { card: base, reason: null }
     : await runScorecard(runId, prisma, { store, registry, assembled: run, persist: false });
+  // 补评的底是评审过的卡；没有可补的卡时 options.dimensions 只是限定这次评哪几个维度
+  const supplement = base?.review != null;
+  const kept = supplement ? new Map(base!.dimensions.map(d => [d.dimensionId, d])) : null;
   if (!rule.card || rule.card.status === 'aborted') return { ...rule, failures: {} };
 
   const rootDir = options.rootDir ?? path.join(os.tmpdir(), 'context-mate-agent', `run-${safeId(runId)}-${Date.now()}`);
@@ -262,6 +274,7 @@ export async function runScorecardWithMate(
     );
 
     const completedAt = new Date().toISOString();
+    const previous = kept ? base!.review!.dimensions ?? {} : {};
     let card: Scorecard = applyCandidateReviews(
       mergeMateCard(rule.card, reviewed.parsed, registry.defs, {}, { reviewer: 'mate', tool, completedAt, durationMs: reviewed.totalMs }),
       reviewed.parsed,
@@ -269,6 +282,8 @@ export async function runScorecardWithMate(
       registry,
       { dirOf, rootTaskId: run.rootTaskId },
     );
+    // 补评：没有评的维度整块换回卡上原来的结果（合并时这些维度的评审子项会被记成「没有给出结论」）
+    if (kept) card = { ...card, dimensions: card.dimensions.map(d => (active(d.dimensionId) ? d : kept.get(d.dimensionId) ?? d)) };
     // Mate 给的证据：session 是材料里的子目录名 → 换回会话；没写 = 发起会话
     card.dimensions = card.dimensions.map(d => ({
       ...d,
@@ -282,11 +297,20 @@ export async function runScorecardWithMate(
     card.meta = { ...card.meta, semanticUsed: true, scorerVersion: SCORER_VERSION, ruleItemVersion: RULE_ITEM_VERSION, rootTaskId: run.rootTaskId, sessionCount: run.sessions.length, framework: run.sessions[0].framework };
     // 这次评审评成了没有，与直连评审同一个口径：需要评审员下结论的子项里，没拿到结论的不少于拿到结论的，
     // 这次评审不能代表这个运行——不出卡、不写盘，原因带回给调用方；少数没拿到的照常出卡，记为只完成了一部分
-    const reviewStatus = reviewStatusOf(activeDefs, card.dimensions, null);
+    // 补评时结论看整张卡（没评的维度沿用上次的结论）；否则只看这次评的维度
+    const statusDefs = kept ? registry.defs : activeDefs;
+    const reviewStatus = reviewStatusOf(statusDefs, card.dimensions, null);
     if (reviewStatus.outcome === 'failed') {
       return { card: null, reason: 'review-failed', reviewStatus, failures: reviewed.failures };
     }
-    if (card.review) card.review = { ...card.review, outcome: reviewStatus.outcome };
+    // 每个维度各自评成了没有，记在卡上：下次只补评没评成的维度
+    const dimensionOutcomes = Object.fromEntries(activeDefs.map(def => [
+      def.id,
+      { outcome: reviewStatusOf([def], card.dimensions, null).outcome, completedAt },
+    ]));
+    if (card.review) {
+      card.review = { ...card.review, outcome: reviewStatus.outcome, dimensions: { ...previous, ...dimensionOutcomes } };
+    }
     await store.put(card);
     return { card, reason: null, failures: reviewed.failures, reviewStatus };
   } finally {

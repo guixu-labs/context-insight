@@ -15,6 +15,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NextRequest } from 'next/server';
 
 const TASK_ID = 'mate-status';
 
@@ -53,7 +54,7 @@ const { runScorecard } = await import('@/lib/scoring');
 const { runScorecardWithMate } = await import('@/lib/scoring/core/run-mate');
 const { setMateToolCommand } = await import('@/lib/scoring/mate-agent/cli');
 const { loadRegistry } = await import('@/lib/scoring/registry');
-const { usesLlm } = await import('@/lib/scoring/core/review-status');
+const { usesLlm, incompleteDimensionsOf } = await import('@/lib/scoring/core/review-status');
 const { scorecardStore } = await import('@/lib/scoring/core/store');
 
 type Card = import('../../src/lib/scoring/core/types').Scorecard;
@@ -230,6 +231,67 @@ describe('Mate 评审：评成了没有', () => {
     expect(got.card!.review?.outcome).toBe('completed');
     expect(itemOf(got.card!, 'D2.redlines').status).toBe('not-applicable');
     expect(new Set(spawnMock.mock.calls.map(c => dimOf(c[1] as string[])))).toEqual(new Set(['D3']));
+  });
+
+  it('补评上次没评成的维度：只启动那一个维度，其余维度的结论原样保留', async () => {
+    // 第一次：D3 没评出来，其余维度正常
+    spawnMock.mockImplementation((_cmd: string, args: string[]) => (dimOf(args) === 'D3' ? judgeGarbage() : judgeAnswering()(_cmd, args)));
+    const first = await runScorecardWithMate(RUN_ID, fakePrisma as never, 'claude');
+    expect(first.card!.review).toMatchObject({ outcome: 'partial', dimensions: { D3: { outcome: 'failed' } } });
+    expect(incompleteDimensionsOf(first.card)).toEqual(['D3']);
+    const keptBefore = first.card!.dimensions.filter(d => d.dimensionId !== 'D3');
+    expect(itemOf(first.card!, 'D3.correctness').status).toBe('error');
+
+    // 第二次：只补评 D3
+    spawnMock.mockReset();
+    spawnMock.mockImplementation(judgeAnswering());
+    const second = await runScorecardWithMate(RUN_ID, fakePrisma as never, 'claude', { dimensions: ['D3'] });
+    expect(second.reason).toBeNull();
+    expect(new Set(spawnMock.mock.calls.map(c => dimOf(c[1] as string[])))).toEqual(new Set(['D3']));
+    expect(second.reviewStatus).toMatchObject({ outcome: 'completed', failures: [] });
+    expect(itemOf(second.card!, 'D3.correctness').status).toBe('ok');
+    // 其余维度逐项与第一次相同
+    for (const dim of keptBefore) expect(second.card!.dimensions.find(d => d.dimensionId === dim.dimensionId)).toEqual(dim);
+    expect(second.card!.review).toMatchObject({ outcome: 'completed', dimensions: { D3: { outcome: 'completed' }, D2: { outcome: 'completed' } } });
+    expect(incompleteDimensionsOf(second.card)).toEqual([]);
+    const onDiskCard = JSON.parse(onDisk()!) as Card;
+    expect(onDiskCard.review?.dimensions?.D3?.outcome).toBe('completed');
+  });
+
+  it('补评又没评成：整张卡还是只完成一部分，没评的维度不受影响', async () => {
+    spawnMock.mockImplementation((_cmd: string, args: string[]) => (dimOf(args) === 'D3' ? judgeGarbage() : judgeAnswering()(_cmd, args)));
+    await runScorecardWithMate(RUN_ID, fakePrisma as never, 'claude');
+    const before = JSON.parse(onDisk()!) as Card;
+    spawnMock.mockReset();
+    spawnMock.mockImplementation(judgeGarbage);
+    const again = await runScorecardWithMate(RUN_ID, fakePrisma as never, 'claude', { dimensions: ['D3'] });
+    // 只有 D3 一个维度没评成，其余维度都有结论：整卡仍是 partial（不是整次失败）
+    expect(again.reason).toBeNull();
+    expect(again.card!.review).toMatchObject({ outcome: 'partial', dimensions: { D3: { outcome: 'failed' } } });
+    expect(again.failures.D3).toBeTruthy();
+    for (const dim of before.dimensions.filter(d => d.dimensionId !== 'D3')) {
+      expect(again.card!.dimensions.find(d => d.dimensionId === dim.dimensionId)).toEqual(dim);
+    }
+  });
+
+  it('接口：请求里带 dimensions 就只补评这几个维度；空数组报 400', async () => {
+    spawnMock.mockImplementation(judgeAnswering());
+    await runScorecardWithMate(RUN_ID, fakePrisma as never, 'claude');
+    spawnMock.mockReset();
+    spawnMock.mockImplementation(judgeAnswering());
+    const bad = await handlers.mateAgentPOST(
+      new NextRequest('http://localhost/api', { method: 'POST', body: JSON.stringify({ tool: 'claude', dimensions: [] }) }) as never,
+      RUN_ID,
+    );
+    expect(bad.status).toBe(400);
+    const res = await handlers.mateAgentPOST(
+      new NextRequest('http://localhost/api', { method: 'POST', body: JSON.stringify({ tool: 'claude', dimensions: ['D6'] }) }) as never,
+      RUN_ID,
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain('"type":"done"');
+    expect(new Set(spawnMock.mock.calls.map(c => dimOf(c[1] as string[])))).toEqual(new Set(['D6']));
   });
 
   it('规则层单独计算（页面重算）照常落盘：persist 开关只影响调用方要求不写盘的那一次', async () => {

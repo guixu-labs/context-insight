@@ -369,6 +369,8 @@ describe('统一工作台 Run 上传流（导入后上传，与会话行同款�
         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
         // 范式目录下拉数据源（上传表单打开即拉，不计入上传调用断言）
         if (body.action === 'list') return json({ sessions: [], dirs: ['others'] })
+        // 上传进行中的进度查询（页面定时发；这里没有登记任务，查不到）
+        if (body.action === 'upload-progress') return json({ job: null })
         lakeCalls.push(body as { action?: string; runId?: string; description?: string; category?: string; opGen?: string })
         return json(lakeResponse.value, lakeResponse.status)
       }
@@ -433,7 +435,8 @@ describe('统一工作台 Run 上传流（导入后上传，与会话行同款�
     click(filledBtn)
     await settle()
 
-    expect(lakeCalls).toEqual([{ action: 'bundle-upload', runId: 'minidemo01', description: '提交人: 张三\n内容描述: 演示 run', category: 'others', opGen: 'success' }])
+    // 请求体里还带页面生成的上传任务 id（进度查询 / 取消按它找到这次上传）
+    expect(lakeCalls).toEqual([{ action: 'bundle-upload', runId: 'minidemo01', description: '提交人: 张三\n内容描述: 演示 run', category: 'others', opGen: 'success', jobId: expect.stringMatching(/^[\w-]{36}$/) }])
     // 干净成功：HUD 顶部确认 + 上传弹窗即关
     expect(document.body.textContent).toContain('已上传 3 个成员会话')
     expect(document.querySelector('[role="dialog"]')?.textContent ?? '').not.toContain('上传 Run 到')

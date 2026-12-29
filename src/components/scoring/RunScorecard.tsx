@@ -12,9 +12,8 @@
 // 取卡 / 重算 / 评审 / 人工复核 / 基线 / 评分配置，版式走评分卡骨架（scorecard/ScorecardView）。
 // 评分口径在 lib/scoring，不在页面上。
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FlaskConicalIcon, RefreshCwIcon, SettingsIcon, ShareIcon, TargetIcon } from 'lucide-react';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { notifyError } from '@/components/NoticeHud';
 import { BAY_NAME } from '@/lib/branding';
@@ -24,6 +23,7 @@ import { useRunHostCaps } from '@/lib/run/host-caps';
 import { loadProviderConfig } from '@/lib/ai-provider-config';
 import type { Evidence, Scorecard } from '@/lib/scoring/definitions';
 import { BUILTIN_DIMENSIONS } from '@/lib/scoring/definitions';
+import { incompleteDimensionsOf } from '@/lib/scoring/core/review-dimensions';
 import { ScoringCriteria } from '@/components/scoring/ScoringCriteria';
 import { UserDimensionManager } from '@/components/scoring/UserDimensionManager';
 import { ProfileManager } from '@/components/scoring/ProfileManager';
@@ -31,6 +31,7 @@ import { BenchReportDialog } from '@/components/scoring/BenchReportDialog';
 import { ScorecardBanner, ScorecardView, type ScorecardState } from '@/components/scoring/scorecard/ScorecardView';
 import { ReviewProgressCard } from '@/components/scoring/scorecard/ReviewProgress';
 import { ReviewerActions } from '@/components/scoring/scorecard/ReviewerActions';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { MoreActions, type MoreAction } from '@/components/scoring/scorecard/MoreActions';
 import { OUTDATED_TEXT } from '@/components/scoring/scorecard/score-view';
 import { useReviewRun } from '@/components/scoring/scorecard/useReviewRun';
@@ -87,6 +88,8 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
   /** 设为基线 / 上传进行中（与评审互斥） */
   const [busy, setBusy] = useState(false);
   const [reportConfirm, setReportConfirm] = useState<{ latest: { totalScore?: number | null; completedAt?: string } } | null>(null);
+  // 重算确认：卡上有评审结果或人工复核时，重算前先问一句（重算会把这些清掉）
+  const [recomputeConfirm, setRecomputeConfirm] = useState(false);
   // 换 run（App Router 同位复用不重挂载）后旧请求的晚到响应不覆盖新卡
   const tokenRef = useRef(0);
   const tokenFirstRef = useRef(true);
@@ -136,6 +139,18 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
     }
   }
 
+  /** 请求重算：卡上有评审结果或人工复核时先确认，否则直接重算 */
+  function requestRecompute() {
+    if (locked || recomputing) return;
+    const reviewed = card?.review != null;
+    const adjudicated = card?.dimensions.some(d => d.items.some(it => it.adjState != null)) ?? false;
+    if (reviewed || adjudicated) { setRecomputeConfirm(true); return; }
+    void recompute();
+  }
+
+  // 上次评审没评成的维度：有就只补评这几个（本机 Agent）
+  const incomplete = useMemo(() => incompleteDimensionsOf(card), [card]);
+  const incompleteLabels = incomplete.map(id => BUILTIN_DIMENSIONS.find(d => d.id === id)?.name ?? id);
   // 评审（Mate Agent / LLM）：入口、进度流读取与骨架共用；这里只定端点与结果怎么落
   const review = useReviewRun(
     {
@@ -148,6 +163,7 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
           : null;
       },
       mateTotal: MATE_DIM_TOTAL,
+      dimensions: incomplete,
     },
     {
       onStart: () => { setNotice(null); setReviewError(null); },
@@ -261,7 +277,7 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
 
   const moreActions: MoreAction[] = [
     {
-      id: 'recompute', label: '重算', icon: <RefreshCwIcon className="size-4" />, onClick: () => void recompute(), disabled: locked, busy: recomputing,
+      id: 'recompute', label: '重算', icon: <RefreshCwIcon className="size-4" />, onClick: requestRecompute, disabled: locked, busy: recomputing,
       title: '重新计算规则评分（不调用模型）；评审进行中不可用',
     },
     ...(completed && card!.taskType === 'operator' ? [{
@@ -290,7 +306,7 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
           leading: <span className="text-[15px] font-semibold" data-run-score-title>评分</span>,
           actions: offline ? undefined : (
             <>
-              <ReviewerActions review={review} disabled={recomputing || busy} />
+              <ReviewerActions review={review} disabled={recomputing || busy} incomplete={incomplete} incompleteLabels={incompleteLabels} />
               <MoreActions actions={moreActions} />
             </>
           ),
@@ -339,23 +355,35 @@ export function RunScorecard({ runId, members, framework, onEvidence, actions }:
           </>
         )}
       />
-      <UserDimensionManager open={showUserDefs} onOpenChange={setShowUserDefs} onChanged={() => { if (!locked) void recompute(); }} taskId={rootTaskId} framework={framework} />
-      <ProfileManager open={showProfile} onOpenChange={setShowProfile} onChanged={() => { if (!locked) void recompute(); }} onOpenD7={() => { setShowProfile(false); setShowUserDefs(true); }} />
-      <Dialog open={reportConfirm != null} onOpenChange={o => { if (!o) setReportConfirm(null); }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>评分上传确认</DialogTitle>
-            <DialogDescription>
-              {BAY_NAME} 上已有这个会话的评分卡快照
-              {reportConfirm?.latest?.totalScore != null ? `（总分 ${Math.round(reportConfirm.latest.totalScore * 100)}${reportConfirm.latest.completedAt ? `，评于 ${reportConfirm.latest.completedAt.slice(0, 16).replace('T', ' ')}` : ''}）` : ''}。确认用当前快照覆盖？旧快照只留在 git 提交历史里，记录中不再保留。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button size="sm" variant="outline" onClick={() => setReportConfirm(null)}>取消</Button>
-            <Button size="sm" onClick={() => { setReportConfirm(null); void uploadToLake(); }}>确认上传</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <UserDimensionManager open={showUserDefs} onOpenChange={setShowUserDefs} onChanged={() => { if (!locked) requestRecompute(); }} taskId={rootTaskId} framework={framework} />
+      <ProfileManager open={showProfile} onOpenChange={setShowProfile} onChanged={() => { if (!locked) requestRecompute(); }} onOpenD7={() => { setShowProfile(false); setShowUserDefs(true); }} />
+      <ConfirmDialog
+        open={reportConfirm != null}
+        onOpenChange={o => { if (!o) setReportConfirm(null); }}
+        title="评分上传确认"
+        confirmLabel="确认上传"
+        onConfirm={() => void uploadToLake()}
+        description={
+          <>
+            {BAY_NAME} 上已有这个会话的评分卡快照
+            {reportConfirm?.latest?.totalScore != null ? `（总分 ${Math.round(reportConfirm.latest.totalScore * 100)}${reportConfirm.latest.completedAt ? `，评于 ${reportConfirm.latest.completedAt.slice(0, 16).replace('T', ' ')}` : ''}）` : ''}。确认用当前快照覆盖？旧快照只留在 git 提交历史里，记录中不再保留。
+          </>
+        }
+      />
+      <ConfirmDialog
+        open={recomputeConfirm}
+        onOpenChange={setRecomputeConfirm}
+        title="重算评分卡"
+        confirmLabel="确认重算"
+        onConfirm={() => void recompute()}
+        description={
+          <>
+            重算会按记录里能直接算出的项重新生成评分卡
+            {card?.review ? `，已有的${card.review.reviewer === 'mate' ? '本机 Agent 评审' : '模型评审'}结果会被清掉，之后需要重新运行评审` : ''}
+            {card?.dimensions.some(d => d.items.some(it => it.adjState != null)) ? '，人工复核的结论也会清掉' : ''}。确认重算？
+          </>
+        }
+      />
       <BenchReportDialog open={showBenchReport} onOpenChange={setShowBenchReport} runId={runId} onSaved={() => {
         // 填报是读时覆盖：GET 刷新即生效，不整卡重算（不动评审卡）；未跑评审时提醒
         void read().then(got => {

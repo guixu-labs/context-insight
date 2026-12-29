@@ -34,6 +34,7 @@ import { validateBundleDir, createImportJob, getImportJob, type ImportJobState }
 import { readRun, runsRoot, runDir } from '@/lib/run/run-store';
 import { WORKFLOW_SCHEMA_FILE, type RunWorkflowData, type RunMember } from '@/lib/run/model';
 import { createLogger } from '@/lib/logger';
+import { StageClock, describeStages, type StageMs } from './stage-clock';
 import type { PrismaClient } from '@prisma/client';
 import { BUNDLE_MANIFEST_FILE, BUNDLE_REPORT_FILE, BUNDLE_META_FILE } from './bundle-layout';
 import { getDerivedScorecard } from '@/lib/scoring';
@@ -185,6 +186,8 @@ function governStagedBundle(stagingBundle: string, runId: string): void {
 
 export interface BundleUploadResult extends UploadResult {
   runId: string;
+  /** 从开始到推送完成各阶段的耗时（毫秒）：导出成员会话材料、读取评分卡、清洗，再加上镜像内的各步 */
+  stages?: StageMs;
   sessionCount: number;
   /** 提交说明里检出密钥、写入前已遮蔽（数据仓里的提交说明与用户填写的不完全相同） */
   redacted: boolean;
@@ -208,6 +211,8 @@ export async function uploadLakeBundle(
   remote?: LakeRemote,
   category?: string,
   opGen?: 'success' | 'failure',
+  // 调用方给了计时器就用它（页面上的上传任务：带取消信号和进度通知），否则新建一个只记耗时
+  clock: StageClock = new StageClock(),
 ): Promise<BundleUploadResult> {
   if (!/^[\w.-]+$/.test(runId)) throw new Error(`Invalid bundle id: "${runId}"`);
   const { submitter, error: submitterError } = extractSubmitter(description);
@@ -252,6 +257,7 @@ export async function uploadLakeBundle(
 
     const missingSessions: string[] = [];
     let sessionCount = 0;
+    await clock.run('stage', async () => {
     for (const { sessionId, location } of collectSessionMembers(stored.manifest.data)) {
       if (path.isAbsolute(location) || location.split('/').includes('..')) {
         throw new Error(`manifest 会话 location 越界（${sessionId}: "${location}"）`);
@@ -264,19 +270,20 @@ export async function uploadLakeBundle(
       await stageInsightSession(session, prisma, stagingBundle, location);
       sessionCount += 1;
     }
+    });
 
     // 评分卡快照随包（总分 / 维度分 / 评审是否跑过）：读最新缓存卡，没有就现算规则层；算不出不带
-    const scorecard = await getDerivedScorecard(runId, { prisma })
+    const scorecard = await clock.run('scorecard', () => getDerivedScorecard(runId, { prisma }))
       .then(got => (got.card && got.card.status === 'completed' ? got.card : null))
       .catch(() => null);
     synthesizeBundleMeta(stagingBundle, runId, stored.manifest, reportTotals, sessionCount, governedDescription, opGen, scorecard);
-    governStagedBundle(stagingBundle, runId);
+    clock.sync('govern', () => governStagedBundle(stagingBundle, runId));
     // 范式行由结构化字段注入（与会话上传同款；git %s 折叠 subject，须放空行后 body）
     const commitMessage = governedDescription.trim() + (categoryValue ? `\n\n范式: ${categoryValue}` : '') + `\n\nbundle: ${runId}`;
-    const result = await uploadBundleFolder(stagingRoot, runId, commitMessage, rem, categoryValue);
+    const result = await uploadBundleFolder(stagingRoot, runId, commitMessage, rem, categoryValue, clock);
     const warnings = missingSessions.map(sid => `成员会话 ${sid} 不在 insight（导入缺文件或已删除），包内缺该正文`);
-    bundleLog.info('bundle upload done', { runId, submitter, category: categoryValue ?? '', opGen: opGen ?? null, redacted, unchanged: result.unchanged, sessions: sessionCount, missing: missingSessions.length, ms: Date.now() - t0 });
-    return { ...result, runId, sessionCount, redacted, missingSessions, warnings };
+    bundleLog.info('bundle upload done', { runId, submitter, category: categoryValue ?? '', opGen: opGen ?? null, redacted, unchanged: result.unchanged, sessions: sessionCount, missing: missingSessions.length, ms: Date.now() - t0 , stages: describeStages({ ...clock.stages, ...result.stages }) });
+    return { ...result, runId, sessionCount, redacted, missingSessions, warnings, stages: { ...clock.stages, ...result.stages } };
   } finally {
     fs.rmSync(stagingRoot, { recursive: true, force: true });
   }

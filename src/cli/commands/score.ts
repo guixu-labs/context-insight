@@ -26,12 +26,14 @@ import { renderScoreText } from '../score-text';
 import { resolveLlmProvider, type LlmConfigValues } from '@/lib/scoring/llm-config';
 import { reviewFailureMessage, reviewPartialNote } from '@/lib/scoring/core/review-status';
 import { insightDataHome } from '@/lib/ingest/import-paths';
-import { isSoloRunId } from '@/lib/run/identity';
+import { isSoloRunId, parseSoloRunId, soloRunIdOf } from '@/lib/run/identity';
+import type { MateAgentTool } from '@/lib/scoring/mate-agent/cli';
 import { readRun } from '@/lib/run/run-store';
 import type { ScoreExportFile } from '@/lib/scoring/core/score-export';
 import type { ScorecardResult } from '@/lib/scoring/core/runner';
 import type { Registry } from '@/lib/scoring/registry';
 import type { AIProviderConfig } from '@/lib/ai/analyzer';
+import type { RunMateReviewResult } from '@/lib/scoring/core/run-mate';
 
 export interface ScoreOptions {
   out?: string;
@@ -42,6 +44,12 @@ export interface ScoreOptions {
   db?: string;
   /** 不输出进度 */
   quiet?: boolean;
+  /** 评审方式：llm = 直连模型（缺省）；mate = 让本机的 Claude Code 或 opencode 读原始记录来评审 */
+  reviewer?: 'llm' | 'mate';
+  /** 评审方式为本机 Agent 时用哪个工具；不传时用本机装了的第一个（claude 优先） */
+  tool?: MateAgentTool;
+  /** 评一个会话时指定是哪一行：同一个会话 id 有捕获行和原生行两行时必须给出（如 claude-code-proxy） */
+  framework?: string;
 }
 
 export interface BundleImportSummary {
@@ -67,6 +75,15 @@ export interface ScoreDeps {
   /** 校验并导入 bundle；缺省 validateBundleDir + runImportJob */
   importBundle?: (dir: string, prisma: PrismaClient) => Promise<BundleImportSummary>;
   registry?: Registry;
+  /** 本机 Agent 评审；缺省 runScorecardWithMate */
+  mate?: (
+    runId: string,
+    prisma: PrismaClient,
+    tool: MateAgentTool,
+    hooks: { onProgress?: (info: { done: number; total: number; current: string }) => void },
+  ) => Promise<RunMateReviewResult>;
+  /** 本机装了哪些评审工具；缺省 detectMateAgentTools */
+  detectMateTools?: () => MateAgentTool[];
 }
 
 export interface ScoreIo {
@@ -113,6 +130,27 @@ async function defaultImportBundle(dir: string, prisma: PrismaClient): Promise<B
   };
 }
 
+/** 评一个会话的某一行：目标可以是会话 id，也可以是不带 framework 的 solo 运行 id */
+function withFramework(target: string, framework: string): string {
+  const id = parseSoloRunId(target);
+  if (id?.framework) throw new InsightError(`运行 id ${target} 里已经指定了会话行（${id.framework}），不要再加 --framework`);
+  // 不以 solo: 开头的目标当作会话 id
+  return soloRunIdOf(id?.taskId ?? target, framework);
+}
+
+/** 本机 Agent 评审用哪个工具：指定了就用指定的（要装了）；没指定时用装了的第一个 */
+async function resolveMateTool(requested: MateAgentTool | undefined, deps: ScoreDeps): Promise<MateAgentTool> {
+  const detect = deps.detectMateTools ?? (async () => (await import('@/lib/scoring/mate-agent/cli')).detectMateAgentTools());
+  const installed = await detect();
+  if (requested) {
+    if (!installed.includes(requested)) throw new InsightError(`本机没有找到 ${requested === 'claude' ? 'Claude Code（claude 命令）' : 'opencode'}，请先安装，或用 --tool 指定另一个`);
+    return requested;
+  }
+  const first = installed[0];
+  if (!first) throw new InsightError('本机没有找到 Claude Code 或 opencode，没法用本机 Agent 评审；可以改用直连模型（--reviewer llm，缺省）');
+  return first;
+}
+
 /**
  * 拉起完整评审并返回报告。调用方负责把报告输出到标准输出。
  * 自己打开的数据库连接在结束时关闭；外部传入的连接由外部管理。
@@ -120,18 +158,28 @@ async function defaultImportBundle(dir: string, prisma: PrismaClient): Promise<B
 export async function runScoreReview(target: string, opts: ScoreOptions, deps: ScoreDeps = {}, io: ScoreIo = defaultIo()): Promise<ScoreExportFile> {
   if (!target || !target.trim()) throw new InsightError('缺少评分对象：给一个运行 id 或 bundle 目录');
   const say = opts.quiet ? () => {} : (t: string) => io.err(`${t}\n`);
-  const config = resolveLlmProvider({ args: opts.llm });
-  if (!config.ok) {
-    throw new InsightError('error' in config
-      ? `评审模型配置不可用：${config.error}`
-      : `没有评审模型配置，缺：${config.missing.join('、')}。可以用 --llm-base-url / --llm-api-key / --llm-model 给出，或设环境变量 CONTEXT_INSIGHT_LLM_BASE_URL / CONTEXT_INSIGHT_LLM_API_KEY / CONTEXT_INSIGHT_LLM_MODEL，或在数据目录下写 llm.json`);
+  // 先把评分对象定下来（--framework 指定评会话的哪一行），再看评审方式要不要模型配置
+  let runId = target.trim();
+  if (opts.framework && !isBundleDir(runId)) runId = withFramework(runId, opts.framework);
+  const reviewer = opts.reviewer ?? 'llm';
+  // 评审方式二选一：直连模型要有模型配置；本机 Agent 不连模型服务，只要求本机装了 claude 或 opencode
+  let provider: AIProviderConfig | null = null;
+  let mateTool: MateAgentTool | null = null;
+  if (reviewer === 'llm') {
+    const config = resolveLlmProvider({ args: opts.llm });
+    if (!config.ok) {
+      throw new InsightError('error' in config
+        ? `评审模型配置不可用：${config.error}`
+        : `没有评审模型配置，缺：${config.missing.join('、')}。可以用 --llm-base-url / --llm-api-key / --llm-model 给出，或设环境变量 CONTEXT_INSIGHT_LLM_BASE_URL / CONTEXT_INSIGHT_LLM_API_KEY / CONTEXT_INSIGHT_LLM_MODEL，或在数据目录下写 llm.json`);
+    }
+    provider = config.provider;
+  } else {
+    mateTool = await resolveMateTool(opts.tool, deps);
   }
-  const provider = config.provider;
 
   // 评审相关模块在读库前才加载，保证它们拿到的数据库连接地址已经是下面确定的这个
   const { PrismaClient: Client } = await import('@prisma/client');
   const prisma = deps.prisma ?? new Client({ datasources: { db: { url: scoreDbUrl(opts.db) } } });
-  let runId = target.trim();
   try {
     if (isBundleDir(runId)) {
       say(`校验并导入 bundle：${runId}`);
@@ -141,6 +189,7 @@ export async function runScoreReview(target: string, opts: ScoreOptions, deps: S
         throw new InsightError(`有 ${summary.failed} 个会话导入失败，这次不做评审。第一条失败原因：${summary.error ?? '未记录'}`);
       }
       runId = summary.runId;
+      if (opts.framework) throw new InsightError('--framework 只用于评一个会话；bundle 是整个运行，没有「哪一行」可选');
     }
 
     const [{ runScorecardWithLlm }, registryMod] = await Promise.all([
@@ -149,10 +198,17 @@ export async function runScoreReview(target: string, opts: ScoreOptions, deps: S
     ]);
     const registry = deps.registry ?? await registryMod.loadRegistry();
     const review = deps.review ?? ((id, p, prov, hooks) => runScorecardWithLlm(id, p, prov, { registry, onProgress: hooks.onProgress }));
-    say(`开始评审运行 ${runId}（模型 ${provider.model}）`);
-    const got = await review(runId, prisma, provider, {
-      onProgress: opts.quiet ? undefined : p => say(`  进度 ${p.done}/${p.total}：${p.current}`),
-    });
+    const onProgress = opts.quiet ? undefined : (p: { done: number; total: number; current: string }) => say(`  进度 ${p.done}/${p.total}：${p.current}`);
+    let got: ScorecardResult;
+    if (mateTool) {
+      const { runScorecardWithMate } = await import('@/lib/scoring/core/run-mate');
+      const mate = deps.mate ?? ((id, p, tool, hooks) => runScorecardWithMate(id, p, tool, { onProgress: hooks.onProgress }));
+      say(`开始评审运行 ${runId}（本机 Agent：${mateTool}）`);
+      got = await mate(runId, prisma, mateTool, { onProgress });
+    } else {
+      say(`开始评审运行 ${runId}（模型 ${provider!.model}）`);
+      got = await review(runId, prisma, provider!, { onProgress });
+    }
     if (!got.card) {
       if (got.reason === 'review-failed') throw new InsightError(got.reviewStatus ? reviewFailureMessage(got.reviewStatus) : '评审没有完成');
       throw new InsightError(got.reason === 'run-not-found' ? `运行不存在：${runId}` : `运行 ${runId} 里没有可评的会话`);
@@ -178,7 +234,7 @@ export async function runScoreReview(target: string, opts: ScoreOptions, deps: S
 export function scoreCommand(): Command {
   const cmd = new Command('score');
   cmd
-    .description('对一个运行拉起完整评审（规则层 + 大模型），输出评分报告')
+    .description('对一个运行拉起完整评审（规则层 + 评审），输出评分报告；评审方式可选直连模型或本机 Agent')
     .argument('<target>', '运行 id，或一个 workflow bundle 目录（先校验并导入，再评审）')
     .option('--out <file>', '同时把报告写到这个文件')
     .addOption(new Option('--format <format>', 'json = 完整报告（缺省）；text = 给人看的简版结论').choices(['json', 'text']).default('json'))
@@ -187,7 +243,10 @@ export function scoreCommand(): Command {
     .option('--llm-model <model>', '评审模型的名称')
     .option('--db <file>', 'insight 数据库文件；缺省与环境变量 DATABASE_URL 一致，都没有时用数据目录下的 insight.db')
     .option('--quiet', '不输出进度')
-    .action(async (target: string, opts: { out?: string; format: 'json' | 'text'; llmBaseUrl?: string; llmApiKey?: string; llmModel?: string; db?: string; quiet?: boolean }) => {
+    .addOption(new Option('--reviewer <way>', '评审方式：llm = 直连模型（缺省）；mate = 让本机的 Claude Code 或 opencode 读原始记录来评审').choices(['llm', 'mate']).default('llm'))
+    .addOption(new Option('--tool <name>', '评审方式为 mate 时用哪个本机工具；不传时用装了的第一个（claude 优先）').choices(['claude', 'opencode']))
+    .option('--framework <name>', '评一个会话时指定是哪一行（同一个会话 id 有捕获行和原生行两行时必须给出，如 claude-code-proxy）')
+    .action(async (target: string, opts: { out?: string; format: 'json' | 'text'; llmBaseUrl?: string; llmApiKey?: string; llmModel?: string; db?: string; quiet?: boolean; reviewer?: 'llm' | 'mate'; tool?: MateAgentTool; framework?: string }) => {
       // 标准输出只留给报告。insight 的运行日志默认也写标准输出，评审过程中的其他输出
       // （日志、导入信息）一律改道到标准错误：没显式设置的日志开关关掉标准输出这一路
       // （日志仍写文件），再有漏网的输出也由下面的改道兜住
@@ -203,6 +262,9 @@ export function scoreCommand(): Command {
           llm: { baseUrl: opts.llmBaseUrl, apiKey: opts.llmApiKey, model: opts.llmModel },
           db: opts.db,
           quiet: opts.quiet,
+          reviewer: opts.reviewer,
+          tool: opts.tool,
+          framework: opts.framework,
         }, {}, io);
       } finally {
         process.stdout.write = write;

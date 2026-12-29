@@ -36,6 +36,7 @@ import {
   type NativeDiscoveryRoots,
 } from '@/lib/ingest/native-counterpart';
 import { createLogger } from '@/lib/logger';
+import { StageClock, describeStages, type StageMs } from './stage-clock';
 
 const lakeLog = createLogger('lake');
 import type { PrismaClient } from '@prisma/client';
@@ -480,6 +481,8 @@ async function annotateSessionMeta(
 
 export interface SessionUploadResult extends UploadResult {
   sid: string;
+  /** 从开始到推送完成各阶段的耗时（毫秒）：导出材料、补写说明、清洗，再加上镜像内的各步 */
+  stages?: StageMs;
   /** 提交说明里检出密钥、写入前已遮蔽（数据仓里的提交说明与用户填写的不完全相同） */
   redacted: boolean;
 }
@@ -496,7 +499,11 @@ export async function uploadLakeSession(
   // 否则裸 taskId findFirst 可能命中另一行（原生会话）——把错误数据传到
   // 共享数据仓；缺省回落单行解析（CLI/测试等单行场景）
   framework?: string | null,
+  // 调用方给了计时器就用它（页面上的上传任务：带取消信号和进度通知），否则新建一个只记耗时
+  clock: StageClock = new StageClock(),
 ): Promise<SessionUploadResult> {
+  // 各阶段耗时：准备（下面到导出材料之前）→ 导出材料 → 补写说明 → 清洗 → 镜像内的各步（见 mirror.ts）
+  const tPrepare = Date.now();
   if (!/^[\w.-]+$/.test(taskId)) throw new Error(`Invalid session id: "${taskId}"`);
   const { submitter, error: submitterError } = extractSubmitter(description);
   if (submitterError) throw new Error(submitterError);
@@ -527,21 +534,22 @@ export async function uploadLakeSession(
   const recording: RecordingClass =
     isProxyVersion(session.version) || session.framework?.endsWith('-proxy') ? 'capture' : 'native';
 
-  const { stagingDir, sid } = await stageSessionFiles(session, prisma);
+  clock.add('prepare', Date.now() - tPrepare);
+  const { stagingDir, sid } = await clock.run('stage', () => stageSessionFiles(session, prisma));
   try {
     // 提交信息快照与 commit message 同源：一次解析两处消费（meta 权威字段
     // + git log 人类可读）
     const submit = parseSubmitInfo(governedDescription);
-    await annotateSessionMeta(stagingDir, sid, session, prisma, opGen, submit);
-    governStagedSession(stagingDir, sid);
+    await clock.run('annotate', () => annotateSessionMeta(stagingDir, sid, session, prisma, opGen, submit));
+    clock.sync('govern', () => governStagedSession(stagingDir, sid));
     // 范式行由服务端从结构化字段注入（git log 人类可读；列表 paradigm 以目录
     // 为准）。必须放在空行后的 body：git %s 会把 subject 折叠成单行，混进
     // subject 会污染 parseCommitSubject 的 description 提取
     const commitMessage = governedDescription.trim() + (categoryValue ? `\n\n范式: ${categoryValue}${baseline ? '（baseline）' : ''}` : '');
     const tUp = Date.now();
-    const result = await uploadFolder(stagingDir, sid, commitMessage, rem, categoryValue, baseline, recording);
-    lakeLog.info('upload done', { sid, recording, category: categoryValue, baseline: baseline ?? false, submitter, redacted, unchanged: result.unchanged, ms: Date.now() - tUp });
-    return { ...result, sid, redacted };
+    const result = await uploadFolder(stagingDir, sid, commitMessage, rem, categoryValue, baseline, recording, clock);
+    lakeLog.info('upload done', { sid, recording, category: categoryValue, baseline: baseline ?? false, submitter, redacted, unchanged: result.unchanged, ms: Date.now() - tUp, stages: describeStages({ ...clock.stages, ...result.stages }) });
+    return { ...result, sid, redacted, stages: { ...clock.stages, ...result.stages } };
   } finally {
     fs.rmSync(stagingDir, { recursive: true, force: true });
   }
@@ -570,6 +578,8 @@ export interface UploadSessionPairOptions {
   withNative?: boolean;
   // 测试注入：磁盘发现根目录（缺省本机默认根）
   nativeRoots?: NativeDiscoveryRoots;
+  /** 各阶段计时器（带取消信号时，捕获行和原生行两段上传都响应取消） */
+  clock?: StageClock;
 }
 
 export async function uploadLakeSessionWithNative(
@@ -580,7 +590,7 @@ export async function uploadLakeSessionWithNative(
 ): Promise<SessionUploadResult & { native?: NativeUploadOutcome }> {
   // 原生对位与捕获行拿同一份提交说明、走同一治理，redacted 两边一致：取捕获行的结果即可
   const result = await uploadLakeSession(
-    prisma, taskId, opts.description, remote, opts.category, opts.baseline, opts.opGen, opts.framework,
+    prisma, taskId, opts.description, remote, opts.category, opts.baseline, opts.opGen, opts.framework, opts.clock,
   );
   if (!opts.withNative) return result;
   const native = await uploadNativeCounterpart(prisma, taskId, opts, remote);
@@ -637,7 +647,7 @@ async function uploadNativeCounterpart(
     }
     // framework 必传：同 sid 双行下裸 taskId findFirst 会命中捕获行自己
     const nativeResult = await uploadLakeSession(
-      prisma, nativeTaskId, opts.description, remote, opts.category, opts.baseline, opts.opGen, nativeFramework,
+      prisma, nativeTaskId, opts.description, remote, opts.category, opts.baseline, opts.opGen, nativeFramework, opts.clock,
     );
     lakeLog.info('native counterpart uploaded', { captureSid: capture.taskId, nativeSid: nativeResult.sid });
     return { status: 'uploaded', sid: nativeResult.sid, folder: nativeResult.folder };

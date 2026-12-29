@@ -38,6 +38,9 @@ let container: HTMLDivElement | null = null
 let uploadResponder: (() => Response | Promise<Response>) | null = null
 // 最近一次上传请求体（用于断言描述等请求细节——如非法时间戳的兜底文案）
 let lastUploadBody: Record<string, unknown> | null = null
+// 进度查询的回答（上传进行中界面显示「正在哪一步」）；取消请求的回答
+let progressJob: Record<string, unknown> | null = null
+let cancelStatus = 'running'
 
 const json = (data: unknown, status = 200): Promise<Response> =>
   Promise.resolve(new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } }))
@@ -54,6 +57,8 @@ beforeAll(() => {
     if (url.includes('/api/ingest/lake')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
       if (body.action === 'list') return json({ dirs: ['hud-it'], sessions: [] })
+      if (body.action === 'upload-progress') return json({ job: progressJob })
+      if (body.action === 'upload-cancel') return json({ status: cancelStatus })
       if (body.action === 'upload' || body.action === 'bundle-upload') {
         lastUploadBody = body
         return uploadResponder ? uploadResponder() : json({ error: 'no responder' }, 500)
@@ -220,6 +225,59 @@ describe('上传结果 HUD（组件内单点，全上传面一致）', () => {
 
     expect(container!.textContent).toContain(`已上传 5 个成员会话到 ${BAY_NAME}`)
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('③b 上传结果带各阶段耗时：成功提示的副文写明总共用时和最慢的三步；没带时不写', async () => {
+    const onOpenChange = vi.fn()
+    uploadResponder = () => json({ unchanged: false, sessionCount: 5, missingSessions: [], stages: { stage: 12_300, govern: 800, push: 125_000, write: 3_100 } })
+    await renderDialog({ open: true, onOpenChange, kind: 'run', target: { runId: 'run-hud-stages', runName: '分阶段计时' } })
+    await fillSessionForm()
+    await act(async () => { findButton('确认上传').click() })
+    await flush()
+    expect(container!.textContent).toContain('已上传 5 个成员会话到 contextBay')
+    expect(container!.textContent).toContain('用时 2m21s，其中 推送 2m5s、导出材料 12.3s、拷入文件 3.1s')
+    await unmountRendered()
+
+    // 旧版本服务端不带 stages：提示与从前一样
+    dismissAllNotices()
+    uploadResponder = () => json({ unchanged: false, sessionCount: 5, missingSessions: [] })
+    await renderDialog({ open: true, onOpenChange, kind: 'run', target: { runId: 'run-hud-stages', runName: '分阶段计时' } })
+    await fillSessionForm()
+    await act(async () => { findButton('确认上传').click() })
+    await flush()
+    expect(container!.textContent).toContain('已上传 5 个成员会话到 contextBay')
+    expect(container!.textContent).not.toContain('用时')
+  })
+
+  it('③c 上传进行中：显示「正在哪一步」和已用时间；点「取消上传」后提示已取消，不出报错卡', async () => {
+    // 上传请求先挂起，等用例核对完进行中的界面再以「已取消」回答
+    let release!: (r: Response | Promise<Response>) => void
+    uploadResponder = () => new Promise<Response>(resolve => { release = resolve })
+    progressJob = {
+      id: 'job-1', kind: 'run', status: 'running', startedAt: Date.now() - 1500, finishedAt: null, error: null,
+      current: 'push', currentLabel: '推送', stages: { stage: 1200, govern: 300 }, elapsedMs: 1500,
+    }
+    const onOpenChange = vi.fn()
+    const onResult = vi.fn()
+    await renderDialog({ open: true, onOpenChange, kind: 'run', target: { runId: 'run-hud-cancel', runName: '取消' }, onResult })
+    await fillSessionForm()
+    await act(async () => { findButton('确认上传').click() })
+    // 进度查询在开始时立即发一次
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+
+    const panel = document.querySelector('[data-upload-progress]')!
+    expect(panel.textContent).toContain('正在推送')
+    expect(panel.textContent).toContain('已完成：导出材料 1.2s、敏感信息清洗 300ms')
+    // 任务 id 随上传请求发出
+    expect(String(lastUploadBody!.jobId)).toMatch(/^[\w-]{36}$/)
+
+    // 点「取消上传」：发取消请求；上传请求以「已取消」结束 → 提示已取消、不报错
+    await act(async () => { [...panel.querySelectorAll('button')].find(b => b.textContent?.includes('取消上传'))!.click() })
+    await act(async () => { release(json({ error: '上传已取消（敏感信息清洗之前）', cancelled: true }, 499)) })
+    await flush()
+    expect(container!.textContent).toContain('上传已取消')
+    expect(document.querySelector('[data-notice-ack][data-notice-tone="error"]')).toBeNull()
+    expect(onResult).toHaveBeenLastCalledWith({ ok: false, message: null })
   })
 
   it('④ run 上传带缺正文告警：需确认警示卡承载完整清单（持久），弹窗照常关闭', async () => {

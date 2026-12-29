@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
-import { runScoreReview, scoreCommand, type BundleImportSummary, type ScoreIo } from '@/cli/commands/score';
+import { runScoreReview, scoreCommand, type BundleImportSummary, type ScoreIo, type ScoreDeps } from '@/cli/commands/score';
 import { renderScoreText } from '@/cli/score-text';
 import { InsightError } from '@/cli/errors';
 import { loadRegistry } from '@/lib/scoring/registry';
@@ -69,7 +69,7 @@ describe('ctxi score', () => {
     const cmd = scoreCommand();
     expect(cmd.name()).toBe('score');
     const options = cmd.options.map(o => o.long);
-    for (const name of ['--out', '--format', '--llm-base-url', '--llm-api-key', '--llm-model', '--db', '--quiet']) {
+    for (const name of ['--out', '--format', '--llm-base-url', '--llm-api-key', '--llm-model', '--db', '--quiet', '--reviewer', '--tool', '--framework']) {
       expect(options).toContain(name);
     }
   });
@@ -85,6 +85,84 @@ describe('ctxi score', () => {
     expect(report.dimensions.length).toBeGreaterThan(0);
     // 注入的连接由调用方管理，命令不关闭它
     expect(prisma.$disconnect).not.toHaveBeenCalled();
+  });
+
+  describe('本机 Agent 评审（--reviewer mate）', () => {
+    const mateOf = () => vi.fn<NonNullable<ScoreDeps['mate']>>(async id => ({ card: cardOf(id), reason: null, failures: {} }));
+
+    it('不需要模型配置；用本机装了的第一个工具（claude 优先），进度写到标准错误', async () => {
+      const mate = mateOf();
+      const report = await runScoreReview('run-mate-01', { reviewer: 'mate' }, { prisma, mate, detectMateTools: () => ['claude', 'opencode'] }, testIo());
+      expect(mate).toHaveBeenCalledWith('run-mate-01', prisma, 'claude', expect.any(Object));
+      expect(report.scorecard?.framework.totalScore).toBe(0.84);
+      expect(io.errors.join('\n')).toContain('本机 Agent：claude');
+      expect(io.errors.join('\n')).not.toContain('评审模型配置');
+    });
+
+    it('--tool 指定工具：只装了 opencode 时用 --tool opencode 可以评，默认则用 opencode；指定的工具没装时报错', async () => {
+      const mate = mateOf();
+      await runScoreReview('run-mate-02', { reviewer: 'mate', tool: 'opencode' }, { prisma, mate, detectMateTools: () => ['opencode'] }, testIo());
+      expect(mate.mock.calls[0][2]).toBe('opencode');
+      const mate2 = mateOf();
+      await runScoreReview('run-mate-02', { reviewer: 'mate' }, { prisma, mate: mate2, detectMateTools: () => ['opencode'] }, testIo());
+      expect(mate2.mock.calls[0][2]).toBe('opencode');
+      await expect(runScoreReview('run-mate-02', { reviewer: 'mate', tool: 'claude' }, { prisma, mate: mateOf(), detectMateTools: () => ['opencode'] }, testIo()))
+        .rejects.toThrow(/本机没有找到 Claude Code/);
+    });
+
+    it('本机一个评审工具都没有：报错并提示可以改用直连模型，不评审', async () => {
+      const mate = mateOf();
+      await expect(runScoreReview('run-mate-03', { reviewer: 'mate' }, { prisma, mate, detectMateTools: () => [] }, testIo()))
+        .rejects.toThrow(/没有找到 Claude Code 或 opencode.*--reviewer llm/);
+      expect(mate).not.toHaveBeenCalled();
+    });
+
+    it('评审有维度没评成：报告照常出，标准错误上说明哪几项没评出来', async () => {
+      const mate = vi.fn<NonNullable<ScoreDeps['mate']>>(async (id) => ({
+        card: { ...cardOf(id), review: { reviewer: 'mate' as const, tool: 'claude', completedAt: '2026-12-07T00:01:00.000Z', outcome: 'partial' as const } },
+        reason: null,
+        failures: { D3: 'CLI 退出码 1' },
+        reviewStatus: { outcome: 'partial' as const, modelItems: 4, judged: 3, failures: [{ itemId: 'D3.correctness', label: '正确性', kind: 'format' as const, message: '输出里没有 JSON' }], calls: { calls: 5, ok: 4, failed: 1, failedKinds: {} } },
+      }));
+      const report = await runScoreReview('run-mate-04', { reviewer: 'mate' }, { prisma, mate, detectMateTools: () => ['claude'] }, testIo());
+      expect(report.scorecard).toBeTruthy();
+      expect(io.errors.join('\n')).toContain('正确性');
+    });
+
+    it('评审失败（多数没评成）：以「评审没有完成」报错，不出报告', async () => {
+      const mate = vi.fn<NonNullable<ScoreDeps['mate']>>(async () => ({
+        card: null, reason: 'review-failed', failures: { D2: '超时', D3: '退出码 1' },
+        reviewStatus: { outcome: 'failed' as const, modelItems: 4, judged: 0, failures: [{ itemId: 'D3.correctness', label: '正确性', kind: 'timeout' as const, message: '超时' }], calls: { calls: 4, ok: 0, failed: 4, failedKinds: { timeout: 4 } } },
+      }));
+      await expect(runScoreReview('run-mate-05', { reviewer: 'mate' }, { prisma, mate, detectMateTools: () => ['claude'] }, testIo()))
+        .rejects.toThrow(InsightError);
+      expect(io.lines).toHaveLength(0);
+    });
+  });
+
+  describe('--framework：指定评会话的哪一行', () => {
+    it('目标是会话 id 或不带 framework 的 solo 运行 id：拼成带 framework 的 solo 运行 id 去评', async () => {
+      const review = vi.fn<NonNullable<ScoreDeps['review']>>(async runId => ({ card: cardOf(runId), reason: null }));
+      await runScoreReview('ses_dual_01', { llm: LLM, framework: 'claude-code-proxy' }, depsWithReview(review), testIo());
+      expect(review.mock.calls[0][0]).toBe('solo:ses_dual_01:claude-code-proxy');
+      const review2 = vi.fn<NonNullable<ScoreDeps['review']>>(async runId => ({ card: cardOf(runId), reason: null }));
+      await runScoreReview('solo:ses_dual_01', { llm: LLM, framework: 'claude-code-proxy' }, depsWithReview(review2), testIo());
+      expect(review2.mock.calls[0][0]).toBe('solo:ses_dual_01:claude-code-proxy');
+      expect(review2.mock.calls[0][2]).toEqual(LLM);
+    });
+
+    it('运行 id 里已经带了 framework、或目标是 bundle：报错，不评审', async () => {
+      const review = vi.fn<NonNullable<ScoreDeps['review']>>(async runId => ({ card: cardOf(runId), reason: null }));
+      await expect(runScoreReview('solo:ses_dual_01:claude-code-proxy', { llm: LLM, framework: 'opencode-proxy' }, depsWithReview(review), testIo()))
+        .rejects.toThrow(/已经指定了会话行/);
+      expect(review).not.toHaveBeenCalled();
+      const bundle = fs.mkdtempSync(path.join(home, 'bundle-'));
+      const importBundle = vi.fn(async (): Promise<BundleImportSummary> => ({ runId: 'run-b-01', imported: 1, existing: 0, missingFile: 0, failed: 0, error: null }));
+      await expect(runScoreReview(bundle, { llm: LLM, framework: 'claude-code-proxy' }, depsWithReview(review, importBundle), testIo()))
+        .rejects.toThrow(/--framework 只用于评一个会话/);
+      expect(importBundle).toHaveBeenCalled();
+      expect(review).not.toHaveBeenCalled();
+    });
   });
 
   it('model config: command-line args > environment variables > llm.json, per field', async () => {

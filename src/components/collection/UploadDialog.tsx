@@ -25,6 +25,8 @@
 import { useEffect, useState } from 'react'
 
 import { BAY_NAME } from '@/lib/branding'
+import { summarizeStages, type StageMs } from '@/lib/lake/stage-clock'
+import { UploadProgressPanel, useUploadTracker } from './upload-progress'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -64,6 +66,14 @@ export interface UploadRunTarget {
 }
 
 export type UploadTarget = UploadSessionTarget | UploadRunTarget
+
+/** 上传结果里的各阶段耗时 → 成功提示副文里的一句话（接口没带各阶段耗时时返回空串） */
+function stageSummary(data: { stages?: unknown }): string {
+  if (!data.stages || typeof data.stages !== 'object') return ''
+  const stages: StageMs = {}
+  for (const [stage, ms] of Object.entries(data.stages)) if (typeof ms === 'number') stages[stage] = ms
+  return summarizeStages(stages)
+}
 
 /** 统一上传结果（会话/run 双通路同款）：warnings = 上传成功但缺正文等软提示 */
 export interface UploadOutcome {
@@ -368,6 +378,7 @@ function SessionUploadBody({ open, onOpenChange, target, onUploadStart, onResult
 }) {
   const form = useUploadForm(open, target ? { desc: (target.query ?? '').trim(), submitter: (target.user ?? '').trim() } : null)
   const [uploading, setUploading] = useState(false)
+  const tracker = useUploadTracker()
   const cred = useCredentialPrecheck(open)
 
   // 同步上传原生会话（仅捕获行显示）：勾选即预检（native-preview 只读探测），
@@ -420,12 +431,14 @@ function SessionUploadBody({ open, onOpenChange, target, onUploadStart, onResult
     }
     setUploading(true)
     onUploadStart?.()
+    const jobId = tracker.begin()
     try {
       const res = await fetch('/api/ingest/lake', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: ASSET_KINDS.session.lakeUploadAction,
+          jobId,
           taskId: target.taskId,
           // 同 sid 双行（方案一）消歧：不带 framework 裸 taskId 会上传另一行
           framework: target.framework ?? undefined,
@@ -449,6 +462,12 @@ function SessionUploadBody({ open, onOpenChange, target, onUploadStart, onResult
         onResult?.({ ok: true, message })
         onOpenChange(false)
       } else {
+        // 用户点了「取消上传」：不是失败
+        if ((data as { cancelled?: boolean }).cancelled) {
+          notifyNotice({ tone: 'warning', title: '上传已取消', description: '已经推送到数据仓的内容不会撤回' })
+          onResult?.({ ok: false, message: null })
+          return
+        }
         // 失败：报错卡承载原因（弹窗留着，表单原样可重试）
         notifyError('上传失败', message ?? '未知错误')
         onResult?.({ ok: false, message })
@@ -471,13 +490,17 @@ function SessionUploadBody({ open, onOpenChange, target, onUploadStart, onResult
         notifyNotice({
           tone: 'success',
           title: `已上传到 ${BAY_NAME}`,
-          description: native?.status === 'not-found' ? `原生会话未找到：${native.reason ?? '未知原因'}` : native?.status === 'uploaded' ? '原生会话已同步上传' : null,
+          description: [
+            native?.status === 'not-found' ? `原生会话未找到：${native.reason ?? '未知原因'}` : native?.status === 'uploaded' ? '原生会话已同步上传' : '',
+            stageSummary(data),
+          ].filter(Boolean).join('；') || null,
         })
       }
     } catch {
       notifyError('上传失败', '网络错误')
       onResult?.({ ok: false, message: 'Upload failed: network error' })
     } finally {
+      tracker.stop()
       setUploading(false)
     }
   }
@@ -525,12 +548,7 @@ function SessionUploadBody({ open, onOpenChange, target, onUploadStart, onResult
             )}
           </div>
         )}
-        {uploading && (
-          <div className="flex items-center gap-2 py-1 justify-center">
-            <LoaderIcon className="size-4 animate-spin" />
-            <span className="text-sm text-muted-foreground">上传中（敏感信息清洗可能耗时）...</span>
-          </div>
-        )}
+        {uploading && <UploadProgressPanel tracker={tracker} />}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={uploading}>取消</Button>
           <Button
@@ -574,6 +592,7 @@ function RunUploadBody({ open, onOpenChange, target, onUploadStart, onResult }: 
   const runName = target?.runName ?? null
   const form = useUploadForm(open, target ? { desc: runName ?? '' } : null)
   const [uploading, setUploading] = useState(false)
+  const tracker = useUploadTracker()
   const cred = useCredentialPrecheck(open)
 
   async function startUpload() {
@@ -588,6 +607,7 @@ function RunUploadBody({ open, onOpenChange, target, onUploadStart, onResult }: 
     }
     setUploading(true)
     onUploadStart?.()
+    const jobId = tracker.begin()
     try {
       const desc = `提交人: ${form.submitter.trim()}` + (form.contentDesc.trim() ? `\n内容描述: ${form.contentDesc.trim()}` : '')
       const res = await fetch('/api/ingest/lake', {
@@ -596,6 +616,7 @@ function RunUploadBody({ open, onOpenChange, target, onUploadStart, onResult }: 
         body: JSON.stringify({
           action: ASSET_KINDS.run.lakeUploadAction,
           runId,
+          jobId,
           description: desc,
           // 范式目录 = 物理落点 <范式>/<runId>/（位置即身份）；任务结果
           // 落 bundle.meta.json（列表"任务结果"列）
@@ -611,6 +632,12 @@ function RunUploadBody({ open, onOpenChange, target, onUploadStart, onResult }: 
           cred.setTokenReason(data.code)
           cred.setTokenFlow('submit-retry')
           cred.setTokenDialogOpen(true)
+        }
+        // 用户点了「取消上传」：不是失败
+        if ((data as { cancelled?: boolean }).cancelled) {
+          notifyNotice({ tone: 'warning', title: '上传已取消', description: '已经推送到数据仓的内容不会撤回' })
+          onResult?.({ ok: false, message: null })
+          return
         }
         // 失败：报错卡承载原因（弹窗留着，表单原样可重试）
         notifyError('上传失败', message)
@@ -635,6 +662,7 @@ function RunUploadBody({ open, onOpenChange, target, onUploadStart, onResult }: 
         notifyNotice({
           tone: 'success',
           title: unchanged ? '包内容与数据仓一致，无需重新上传' : `已上传 ${sessionCount} 个成员会话到 ${BAY_NAME}`,
+          description: stageSummary(data) || null,
         })
       }
       onOpenChange(false)
@@ -644,6 +672,7 @@ function RunUploadBody({ open, onOpenChange, target, onUploadStart, onResult }: 
       notifyError('上传失败', message)
       onResult?.({ ok: false, message })
     } finally {
+      tracker.stop()
       setUploading(false)
     }
   }
@@ -669,12 +698,7 @@ function RunUploadBody({ open, onOpenChange, target, onUploadStart, onResult }: 
         <div className="text-xs text-muted-foreground space-y-1">
           <p>包里的对话记录会先做敏感信息清洗，洗不干净的会拒绝上传</p>
         </div>
-        {uploading && (
-          <div className="flex items-center gap-2 py-2 justify-center">
-            <LoaderIcon className="size-4 animate-spin" />
-            <span className="text-sm text-muted-foreground">上传中（大包清洗耗时较长）...</span>
-          </div>
-        )}
+        {uploading && <UploadProgressPanel tracker={tracker} />}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={uploading}>
             关闭

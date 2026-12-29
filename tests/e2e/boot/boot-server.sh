@@ -70,6 +70,10 @@ if [ "$NEED_BUILD" = true ]; then
   npm run build
 fi
 
+# --- 假的评审用 claude：排到 PATH 最前面，评分卡的本机 Agent 评审在用例里走真实的接口和
+# 评审程序，但不调用本机真实的 claude / opencode（见 fixtures/fake-mate/claude 的说明） ---
+export PATH="$SCRIPT_DIR/tests/e2e/fixtures/fake-mate:$PATH"
+
 # --- 3) export-view（离线 HTML 导出用例的运行时依赖；gitignore 构建产物） ---
 npm run build:export-view >/dev/null 2>&1 \
   || echo "[e2e-boot] export-view build failed — HTML export specs may fail" >&2

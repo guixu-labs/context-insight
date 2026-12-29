@@ -114,6 +114,18 @@ describe('baseline：位置即身份（上传 → 落位 → 列表 → 交换 �
     expect(lake.listLakeSessions().some(s => s.sid === 'baseline')).toBe(false);
   });
 
+  it('上传结果带各阶段的耗时：导出材料、补写说明、清洗和镜像内的各步都有记录', async () => {
+    // 换一份提交说明再传一次：内容有变化，会走完提交和推送
+    const up = await lake.uploadLakeSession(prisma, SID_A, '提交人: 测试者\n内容描述: 分阶段计时', undefined, 'contraction', true);
+    expect(up.unchanged).toBe(false);
+    const stages = up.stages!;
+    for (const stage of ['prepare', 'stage', 'annotate', 'govern', 'mirror', 'locate', 'checkout', 'write', 'add', 'commit', 'push']) {
+      expect(stages[stage], stage).toBeGreaterThanOrEqual(0);
+    }
+    // 没有开 LFS：不会出现 LFS 就绪这一步
+    expect(stages.lfs).toBeUndefined();
+  });
+
   it('更换 baseline：新会话进 baseline/，原 baseline 移回范式普通目录（一次 commit 原子交换）', async () => {
     await importFixture(SID_B, 'v2');
     const before = git('git rev-parse main', BARE).trim();

@@ -146,14 +146,20 @@ export async function mateAgentGET(): Promise<NextResponse> {
 
 export async function mateAgentPOST(request: NextRequest, runId: string): Promise<NextResponse> {
   const framework = frameworkOf(request, runId);
-  const body = await request.json().catch(() => ({})) as { tool?: string };
+  const body = await request.json().catch(() => ({})) as { tool?: string; dimensions?: unknown };
   const tool = body.tool as MateAgentTool;
   if (tool !== 'claude' && tool !== 'opencode') {
     return NextResponse.json({ error: 'Missing tool（claude/opencode）' }, { status: 400 });
   }
+  // 只补评上次没评成的维度：盘上要有评审过的卡，并且记着每个维度的结论
+  let dimensions: string[] | undefined;
+  if (Array.isArray(body.dimensions)) {
+    dimensions = body.dimensions.filter((d): d is string => typeof d === 'string');
+    if (dimensions.length === 0) return NextResponse.json({ error: 'dimensions 不能为空' }, { status: 400 });
+  }
   return reviewStream(runId, 'route:observe/run/scorecard/mate-agent', async (send, onProgress) => {
-    logInfo('route:observe/run/scorecard/mate-agent', 'Mate 评审开始', { runId, tool });
-    const got = await runScorecardWithMate(runId, prisma, tool, { onProgress, framework });
+    logInfo('route:observe/run/scorecard/mate-agent', 'Mate 评审开始', { runId, tool, dimensions: dimensions?.join(',') || 'all' });
+    const got = await runScorecardWithMate(runId, prisma, tool, { onProgress, framework, dimensions });
     if (!got.card) {
       send({ type: 'error', message: noCardMessage(runId, got) });
       return;

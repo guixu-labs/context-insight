@@ -21,6 +21,7 @@ import type { DimensionDefinition, ScoreItemSchema } from './schema';
 import type { DimensionResult, SubItemResult } from './types';
 import { LlmChannelError } from './llm';
 import { REVIEW_ERROR_TEXT, type ChannelErrorKind, type ReviewErrorKind } from './review-error';
+export { incompleteDimensionsOf } from './review-dimensions';
 
 /** 会调用评审模型的子项类型 */
 const LLM_KINDS = new Set<string>(['llm', 'rule-with-llm']);
