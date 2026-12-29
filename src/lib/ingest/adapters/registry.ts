@@ -8,6 +8,7 @@
 
 import { BRAND_SOURCE_TYPE } from '@/lib/branding';
 import type { SourceDescriptor } from './contract';
+import { rawInteractionSource } from './raw-interaction';
 import {
   listSessions as opencodeDbListSessions,
   readSession as opencodeDbReadSession,
@@ -155,6 +156,7 @@ export const SOURCES: SourceDescriptor[] = [
   codexJsonlSource,
   dshNativeSource,
   claudeJsonlSource,
+  rawInteractionSource,
 ];
 
 export const KNOWN_SOURCE_TYPES: string[] = SOURCES.map(s => s.sourceType);
@@ -167,7 +169,7 @@ export const KNOWN_SOURCE_TYPES: string[] = SOURCES.map(s => s.sourceType);
 // 布局 / opencode db），与上方 SOURCES 的 sniffFile 序同一条原则。新 jsonl
 // 框架接入 = 适配器模块 + 在此注册一行，"(auto)" 入口/嗅探/纠偏自动覆盖。
 export const SOURCE_FAMILIES: Readonly<Record<string, readonly string[]>> = {
-  jsonl: ['codex-jsonl', 'dsh-native', 'claude-jsonl'],
+  jsonl: ['codex-jsonl', 'dsh-native', 'claude-jsonl', 'raw-interaction'],
   sqlite: [BRAND_SOURCE_TYPE, 'opencode-db'],
 };
 export const UMBRELLA_SOURCE_TYPES: string[] = Object.keys(SOURCE_FAMILIES);

@@ -8,6 +8,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'node:fs';
+import { InvalidRawInteractionError } from '@/lib/ingest/adapters/raw-interaction';
 import { importSession } from '@/lib/ingest/data-service';
 import { invalidateObservationCaches } from '@/lib/observe/invalidation';
 import {
@@ -141,6 +142,9 @@ export async function POST(request: NextRequest) {
       version: sessionRow?.version ?? null,
     });
   } catch (error) {
+    if (error instanceof InvalidRawInteractionError) {
+      return NextResponse.json({ error: error.message, reason: 'invalid-raw-interaction' }, { status: 400 });
+    }
     // unrecognized sqlite schema → actionable 400 instead of a raw 500
     if (error instanceof NotOpencodeDbError) {
       logDebug('route:ingest/import-file', '非 opencode-db 文件被拒', { error: error.message });
