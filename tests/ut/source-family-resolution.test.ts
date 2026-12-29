@@ -257,3 +257,46 @@ describe('源族解析（伞形 jsonl + resolveSource 单点）', () => {
     expect(data.sessions[0].source).toBe('context-insight');
   });
 });
+
+describe('RawInteraction JSONL', () => {
+  const filePath = path.resolve(__dirname, '../data/raw-session.jsonl');
+
+  it.each(['jsonl', 'raw-interaction'])('%s 按行导入并保留工具调用、计量和子代理', async source => {
+    createdSids.push('raw-session');
+    const res = await POST(importReq({ source, filePath }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ taskId: 'raw-session', framework: 'raw-interaction', imported: true });
+    const session = await prisma.session.findUniqueOrThrow({
+      where: { id: body.sessionId },
+      include: { turns: { orderBy: { turnIndex: 'asc' }, include: { toolCalls: true } } },
+    });
+    expect(session).toMatchObject({ totalTokens: BigInt(24), totalSubagentCount: 1, totalToolCallCount: 1 });
+    expect(session.turns).toMatchObject([
+      { role: 'user', content: 'Check README', createdAt_ts: new Date('2026-01-01T00:00:00Z') },
+      { role: 'assistant', content: null, model: 'demo-model', latencyMs: 450, inputTokens: 20, outputTokens: 4,
+        toolCalls: [{ toolCallId: 'read-1', toolName: 'Read', durationMs: 200, resultJson: 'ok' }] },
+      { isSubagent: true, subagentSessionId: 'child-1', subagentName: 'reviewer' },
+    ]);
+  });
+
+  it('扫描目录只列出一次，不重复识别为 Claude', async () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'raw-'));
+    fs.copyFileSync(filePath, path.join(dir, 'session.jsonl'));
+    const res = await postSessions(sessionsReq({ source: 'jsonl', filePath: dir }));
+    expect((await res.json()).sessions).toMatchObject([
+      { id: 'session', source: 'raw-interaction', turnCount: 3, totalTokens: 24 },
+    ]);
+  });
+
+  it('坏行报出原始行号，整个文件不入库', async () => {
+    const broken = path.join(tmpRoot, 'broken.jsonl');
+    fs.writeFileSync(broken, '\n{"role":"user","content":"ok","timestamp":"2026-01-01T00:00:00Z"}\n{');
+    for (const handler of [postSessions, POST]) {
+      const res = await handler(importReq({ source: 'raw-interaction', filePath: broken }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toContain('第 3 行');
+    }
+    expect(await prisma.session.count({ where: { taskId: 'broken' } })).toBe(0);
+  });
+});

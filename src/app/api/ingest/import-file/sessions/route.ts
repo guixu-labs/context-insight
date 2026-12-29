@@ -8,6 +8,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'node:fs';
+import { InvalidRawInteractionError } from '@/lib/ingest/adapters/raw-interaction';
 import {
   isKnownSource,
   isUmbrellaSource,
@@ -105,6 +106,9 @@ export async function POST(request: NextRequest) {
     if (error instanceof SourceResolutionError) {
       logDebug('route:ingest/import-file/sessions', '伞形源无人认领', { error: error.message });
       return NextResponse.json({ error: error.message, reason: 'unresolved-source' }, { status: 400 });
+    }
+    if (error instanceof InvalidRawInteractionError) {
+      return NextResponse.json({ error: error.message, reason: 'invalid-raw-interaction' }, { status: 400 });
     }
     // unrecognized sqlite schema → actionable 400 instead of a raw 500
     // (e.g. "no such table: session" on opencode 2.x channel-suffixed dbs)
